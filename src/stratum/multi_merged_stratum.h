@@ -7,6 +7,7 @@
 
 #include <stratum/parent_chain.h>
 #include <stratum/mining_rewards.h>
+#include <stratum/genesis_aux.h>
 #include <anchor/evm_anchor.h>
 #include <interfaces/mining.h>
 
@@ -186,6 +187,13 @@ struct MultiAlgoJob {
     // by reward_share, frozen at job creation. Committed to by aux_merkle_root and
     // submitted verbatim. Null => fall back to the template's default coinbase.
     CTransactionRef payout_coinbase;
+
+    // Genesis-chain merged mining (stratum/genesis_aux.h): the work whose commitment
+    // this job's WATTx coinbase carries, plus the aux block header and coinbase
+    // merkle branch needed to prove a share to those chains. Null when disabled.
+    std::shared_ptr<const genesis_aux::Work> genesis_work;
+    std::string wattx_aux_header_hex;
+    std::vector<uint256> wattx_coinbase_branch;
 
     // Merge mining commitment
     uint256 aux_merkle_root;
@@ -493,6 +501,9 @@ private:
         uint256 wtx_tip;
         std::shared_ptr<interfaces::BlockTemplate> wattx_template;
         CTransactionRef payout_coinbase;
+        std::shared_ptr<const genesis_aux::Work> genesis_work;
+        std::string wattx_aux_header_hex;
+        std::vector<uint256> wattx_coinbase_branch;
         uint256 aux_merkle_root;
         std::vector<uint8_t> merge_mining_tag;
         uint64_t wattx_height{0};
@@ -501,6 +512,9 @@ private:
         bool valid{false};
     };
     EthashRound m_ethash_round;
+
+    // Merged mining of the WATTx-LLM genesis chains (-genesisaux)
+    genesis_aux::Client m_genesis_aux;
 
     // Statistics
     std::unordered_map<std::string, std::atomic<uint64_t>> m_total_shares;

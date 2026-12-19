@@ -18,6 +18,7 @@
 #include <streams.h>              // DataStream (BTC-stratum coinb1/coinb2 split)
 #include <util/strencodings.h>
 #include <util/time.h>
+#include <common/args.h>          // -genesisaux
 
 #include <algorithm>
 #include <cmath>
@@ -249,6 +250,7 @@ bool MultiMergedStratumServer::Start(const MultiMergedConfig& config, interfaces
 
     // Start hashrate tracking thread for cross-algorithm share calculation
     m_hashrate_thread = std::thread(&MultiMergedStratumServer::HashrateUpdateThread, this);
+    m_genesis_aux.Start(gArgs.GetArg("-genesisaux", ""), gArgs.GetArg("-genesisauxsecret", ""));
 
     LogPrintf("MultiMergedStratum: Server started with %zu algorithms, %zu parent chains\n",
               m_listen_sockets.size(), m_parent_handlers.size());
@@ -301,6 +303,7 @@ void MultiMergedStratumServer::Stop() {
     for (auto& t : m_client_threads) {
         if (t.joinable()) t.join();
     }
+    m_genesis_aux.Stop();
     if (m_hashrate_thread.joinable()) {
         m_hashrate_thread.join();
     }
@@ -1732,6 +1735,9 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
             m_ethash_round.wtx_tip == tip_hash) {
             job.wattx_template   = m_ethash_round.wattx_template;
             job.payout_coinbase  = m_ethash_round.payout_coinbase;
+            job.genesis_work     = m_ethash_round.genesis_work;
+            job.wattx_aux_header_hex  = m_ethash_round.wattx_aux_header_hex;
+            job.wattx_coinbase_branch = m_ethash_round.wattx_coinbase_branch;
             job.aux_merkle_root  = m_ethash_round.aux_merkle_root;
             job.merge_mining_tag = m_ethash_round.merge_mining_tag;
             job.wattx_height     = m_ethash_round.wattx_height;
@@ -1761,6 +1767,19 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
                 // commit to THAT coinbase (frozen in the job) so the aux hash and the
                 // submitted block both reflect the payout.
                 job.payout_coinbase = BuildPayoutCoinbase(job.wattx_template);
+
+                // Genesis chains: add OP_RETURN "GNSS"+root to the WATTx coinbase so
+                // shares on this job can also mine the matching genesis chain. Must
+                // happen before the aux hash is taken — the parent commits to it.
+                if (auto gwork = m_genesis_aux.CurrentWork(); gwork && job.payout_coinbase) {
+                    job.payout_coinbase = genesis_aux::Client::AddCommitment(job.payout_coinbase, gwork->commitment);
+                    job.genesis_work = gwork;
+                    DataStream hs{};
+                    hs << job.wattx_template->getAuxPowBlockHeader(job.payout_coinbase);
+                    job.wattx_aux_header_hex = HexStr(hs);
+                    job.wattx_coinbase_branch = job.wattx_template->getCoinbaseMerklePath();
+                }
+
                 uint256 wattx_hash = job.wattx_template->getAuxPowBlockHash(job.payout_coinbase);
                 job.aux_merkle_root = auxpow::CalcAuxChainMerkleRoot(wattx_hash, handler->GetChainId());
                 job.merge_mining_tag = auxpow::BuildMergeMiningTag(job.aux_merkle_root, 0);
@@ -1769,6 +1788,9 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
                     m_ethash_round.wtx_tip = tip_hash;
                     m_ethash_round.wattx_template = job.wattx_template;
                     m_ethash_round.payout_coinbase = job.payout_coinbase;
+                    m_ethash_round.genesis_work = job.genesis_work;
+                    m_ethash_round.wattx_aux_header_hex = job.wattx_aux_header_hex;
+                    m_ethash_round.wattx_coinbase_branch = job.wattx_coinbase_branch;
                     m_ethash_round.aux_merkle_root = job.aux_merkle_root;
                     m_ethash_round.merge_mining_tag = job.merge_mining_tag;
                     m_ethash_round.wattx_height = job.wattx_height;
@@ -2036,6 +2058,11 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
 
     // Check WATTx target with luck adjustment
     bool meets_wtx = (hash_arith <= UintToArith256(adjusted_wtx_target));
+
+    // This share passed the pool gate: if it also meets the matching genesis chain's
+    // target, forward it (queued, never blocks the stratum).
+    m_genesis_aux.MaybeSubmitShare(job.genesis_work, AlgoToX25XId(job.algo), job.wattx_aux_header_hex,
+                                   job.payout_coinbase, job.wattx_coinbase_branch, hash_arith);
 
     // Update statistics. Reaching here means the share already passed the pool
     // difficulty gate, so it counts as an accepted pool SHARE for hashrate estimation

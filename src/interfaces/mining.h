@@ -82,6 +82,9 @@ public:
      * carries a not-yet-finalized zero merkle root).
      */
     virtual uint256 getAuxPowBlockHash(CTransactionRef coinbase = nullptr) = 0;
+
+    /** The same aux block's full header (what getAuxPowBlockHash hashes). */
+    virtual CBlockHeader getAuxPowBlockHeader(CTransactionRef coinbase = nullptr) = 0;
 };
 
 //! Interface giving clients (RPC, Stratum v2 Template Provider in the future)
