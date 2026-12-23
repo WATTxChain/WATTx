@@ -5,6 +5,7 @@
 #ifndef WATTX_STRATUM_MULTI_MERGED_STRATUM_H
 #define WATTX_STRATUM_MULTI_MERGED_STRATUM_H
 
+#include <stratum/goose_payouts.h>
 #include <stratum/parent_chain.h>
 #include <stratum/mining_rewards.h>
 #include <stratum/genesis_aux.h>
@@ -15,6 +16,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <map>
@@ -434,6 +436,7 @@ private:
     // (falls back to the parent block target if the algo has no primary chain).
     uint256 XmrigJobTarget(const MultiAlgoJob& job);
     std::string XmrigTargetHex(const MultiAlgoJob& job);
+    std::string GooseJobFields(const MultiAlgoJob& job);
     // Build the payout-split WATTx coinbase: divides the block reward among the
     // currently-scored miners by reward_share (value-conserving). Returns the
     // template's default coinbase if no miners are scored yet.
@@ -489,6 +492,13 @@ private:
     mutable std::mutex m_jobs_mutex;
     std::unordered_map<ParentChainAlgo, MultiAlgoJob> m_current_jobs;
     std::unordered_map<std::string, MultiAlgoJob> m_jobs;  // job_id -> job
+    // GooseCoin nonces already submitted, by job id (under m_jobs_mutex)
+    std::unordered_map<std::string, std::set<uint64_t>> m_goose_seen;
+    // Jobs whose WATTx block was accepted. A job holds one fixed WATTx block, so further
+    // shares on it would only submit (and count) that block again. Under m_jobs_mutex.
+    std::set<std::string> m_wtx_landed;
+    // Who the next GooseCoin block pays (under m_jobs_mutex)
+    GooseShareWindow m_goose_window;
     std::atomic<uint64_t> m_job_counter{0};
 
     // Ethash trustless "round": the WATTx aux block (template + payout coinbase +

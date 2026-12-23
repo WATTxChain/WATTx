@@ -2,15 +2,20 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <stratum/goose_payouts.h>
 #include <auxpow/auxpow.h>
 #include <auxpow/ethash_seal.h>
+#include <chainparams.h>
 #include <consensus/auxpow_validation.h>
+#include <crypto/common.h>
 #include <hash.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
 #include <streams.h>
 #include <test/util/setup_common.h>
 #include <uint256.h>
+#include <util/chaintype.h>
+#include <util/strencodings.h>
 
 #include <ethash/ethash.hpp>
 #include <ethash/global_context.hpp>
@@ -1291,6 +1296,178 @@ BOOST_AUTO_TEST_CASE(auxpow_ethash_powhash_accepts_genuine_dag_mix)
     tamperedProof.parentAlgoId = static_cast<uint8_t>(AuxPowAlgo::ETHASH);
     tamperedProof.parentHeaderRaw = BuildEthashV2Raw(f3, extra, blockNumber, nonce, tampered);
     BOOST_CHECK(tamperedProof.GetParentBlockPoWHash() == AllOnesHash());
+}
+
+// ---------------------------------------------------------------------------
+// GooseCoin (RandomX, 194-byte header) parent proofs
+// ---------------------------------------------------------------------------
+
+namespace {
+struct GooseVector { const char* net_id; const char* header; const char* pow_hash; };
+// From GooseCoin's own spec/vectors/prim/pow-randomx.jsonl (tag goosecoin-wallet-1.0.3)
+const GooseVector GOOSE_VECTORS[] = {
+    {"goosecoin-3-rehearsal",
+     "01000100000000000000bc78f0b63364a9c50fce530278913730c6bec2f9207f93746c1a60437adb727ee8030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff428ea4fd5935753361c7a2639b44f05e8a1d202666a9a596b02fe6019fe533c804024a45289f151e870866dd46a22f992a6867237a2cc599b5f8c4f5887e93dbb8367e92e177cf78612ca3639f60b5793ae9ed9c8ef9641a6859892d0ae74f2c0000000000000000fea460a300000000",
+     "b20c3427390981bbb2d286d13f386d1fa655497648b51d846e6740875cefed3b"},
+    {"goosecoin-3-rehearsal",
+     "010002000000000000001fed45cbdb2f1d0b9edda138ad59d4298e15164512d2204c487ed6da883e9e85e9030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff28a569360a6fa30d80fdadde9d21c9d259279ebc3794d52b03249f9383d6425d1392d7660b4017d9addb2ee5b08b172dd15ce0cec0135d18eb41c631da3d1217383583cab046a90ec6dab66e03ea02172e43ebf49e0418778a2967cdc1c4d3b601000000000000001ba4d5e400000000",
+     "75431adeacf72b052aa767fc8a30eedc8e4638ea13fa17d597b48807455328f7"},
+    {"goosecoin-3-rehearsal",
+     "0100ff0f000000000000902ea61ab02805c53d71a1f6e960bcdcbd5ff17218416407886876e246579c95ea030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd5f3ac1cf74c147e01bdb084fabe5159280a952b8bcb2f6f748216d49b49ae278efb56dc817ed1b54ae989c5c95e658924787768b106fe44a9f0dcd606b8d4a5c5b5ae42e80b029e1d00997bde3b61e1f6d9e07ee73f5ea9a36a16079c02e147020000000000000042e8a58400000000",
+     "98a5bee3410881ea0cba1db8f078fe1a3f4afedeaefd6877c1acfa383ddeaf5a"},
+    {"goosecoin-3-rehearsal",
+     "0100001000000000000073f6924da5791fba81249cb991d5fa0de2001f7e210fa0d142241da01e8836a5eb030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff713ddfd01ec48396bf45be360ba6f55f46de442f93597d0df8ea8d07fc8339163b86d0bddd9acad35ac17d8402cdc545889e3a5043e8b8da44fd1afd2ff5a66f31cb360970a743942c9d68cf4a16615eb6ce7500342ae708e24a0700a465d76f030000000000000078d2b89200000000",
+     "3c289cff505b89e0c085e923463a8923140cc1ddbb5b9a07db87cfee218fb2f6"},
+    {"goosecoin-3-rehearsal",
+     "01000110000000000000a6dfe067c2ac048c265cc50bbaea299dbdaf5312d488b203040b8f8a10cc43eeec030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb7adc8d501de3ff23f1ad2974a6876b0806c30d7bbb2c3d5d6b2311366fe3b92ec0f62097e65d27b39d2b8a2dd8641b4ec1827a57698cde9c38088874c713551ea208128148fd322750947c69c0edc52d6a9ac6ee3c326b934b66e8e85658a0a040000000000000002faa39e00000000",
+     "06ce8d9ca8d5d71d3d4d18dc3c57303ff37eecff547e613cc122c54a834606eb"},
+    {"goosecoin-3-rehearsal",
+     "0100ff1f000000000000b72e7ac6505608666726e73689c1bf0f61a93c8036483b2826bda3d629663e00ed030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff05bf76c6a713d7a6bcc9e364cbfbf37084c86e7a8b987d9b62b0b25c947edf7929f578ea7cb28e6ac5755b69f1f1eb8370299a1b33875eefcea6a884cbd50f8503b02383072f01ff0baa4cd0ab00facf68ae93e51cb253648ab32ad917d78e970500000000000000b6f2d41100000000",
+     "486bcc18378d1e6fec0e29966604f48d9c36e391ea3d152c692b8eab77c62077"},
+    {"goosecoin-3-rehearsal",
+     "01000020000000000000fded19782d726495bd82db54b9bc01811c9c95af61081fdfa9e410383dfd0f9cee030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffde21ae9acd1c7abcef9097efcad32f479a9ab6bd8ece502a1d6b8045026170ce886ec7672537dbcbd0c3e743effc5f2dce5f8bf00bc609dc66b5df60df019d94ae412ae9514d6dddfa6e5a46780c841ecd1a48457fb60cc3407a5fb4feba2cbb0600000000000000ac45588000000000",
+     "e4c1c5999c19699e661f5c1c7ad4dcc92cac2668522ac2e551bb161290118ba6"},
+    {"goosecoin-3-rehearsal",
+     "0100012000000000000019ca40353e61d4283be72690e02c07767606b6279829502929df8e5821fb1b1fef030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb2be67ba8beeed1829ef156fd3d3913a3633185f137607933cf880cdb0c97780436d3d234f7eb222a2755c778e9302fc2d906e73f066af92a6accf4f16c3c3a3032e8b98da33977b5a8081d3d08ced30ba821e26c89ea613fc08bea3eaa3bbcc07000000000000002737f37300000000",
+     "abf33da3593111c17787cb69616b81e8385746c2d297cc97745a9df1fa3b670b"},
+    {"goosecoin-3-rehearsal",
+     "010000300000000000001f00e10437df1d1448eff7c7c753b43365777ff4a54db6ee096597788ceda3eef0030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff52430b9e48f970eba1cb34c12fb9a06f93f4ff98e785fdb536dd82627409567279f0d84ebd9b88c4b3bf269ca81e3483c0dbba963ca47cb8a32ac42d96a0631d8db033ea2655994eee10a3843e5a8f9b3ae9b39c00b2c506eec50ec4d3d7e560080000000000000059e2465500000000",
+     "92ac66f9f04bb51b459e91071b6b15b4d1c1da6ed3524758e96ae9770c20f6ec"},
+    {"goosecoin-3-rehearsal",
+     "0100ff2f0000000000003791e02ef52dfd92b3766f367159e4e6eac46e00a3d53f81bd24396adc9e3280f1030000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff439424fd6926c792b0ac83ca7469b67338c21e0c1d8b4809b0296d853ff427e1817c16a20aae109016904875f584959a5f1d29928ce662d62409b3ff10e5e1a8fea1e25467913f62dc06a61819de0745137b4163c7a584a34492f19888afb70900000000000000f908854e00000000",
+     "6decd747f8037abf141204df05fe204b4267c16032498f8b6cfc99f9b07f4633"},
+};
+
+struct GooseNetGuard {
+    const std::string saved{auxpow::GetGooseNetId()};
+    ~GooseNetGuard() { auxpow::SetGooseNetId(saved); }
+};
+
+const uint256 GOOSE_AUX_HASH = uint256S("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef");
+
+CAuxPow GooseProof(const uint256& aux_hash)
+{
+    CAuxPow proof;
+    proof.parentAlgoId = static_cast<uint8_t>(AuxPowAlgo::GOOSERX);
+    proof.nChainId = CAuxPowBlockHeader::WATTX_CHAIN_ID;
+    proof.parentHeaderRaw = ParseHex(GOOSE_VECTORS[0].header);
+    const uint256 root = auxpow::CalcAuxChainMerkleRoot(aux_hash, proof.nChainId);
+    std::copy(root.begin(), root.end(), proof.parentHeaderRaw.begin() + auxpow::GOOSE_MINER_OFFSET);
+    proof.parentBlock.timestamp = ReadLE64(proof.parentHeaderRaw.data() + auxpow::GOOSE_TIME_OFFSET);
+    return proof;
+}
+} // namespace
+
+BOOST_AUTO_TEST_CASE(auxpow_goose_pow_matches_goosecoin_vectors)
+{
+    GooseNetGuard guard;
+    for (const auto& v : GOOSE_VECTORS) {
+        auxpow::SetGooseNetId(v.net_id);
+        CAuxPow proof;
+        proof.parentAlgoId = static_cast<uint8_t>(AuxPowAlgo::GOOSERX);
+        proof.parentHeaderRaw = ParseHex(v.header);
+        // GetHex() prints the most significant byte first: GooseCoin's big-endian number.
+        BOOST_CHECK_EQUAL(proof.GetParentBlockPoWHash().GetHex(), v.pow_hash);
+    }
+    // The network name is part of the key.
+    auxpow::SetGooseNetId("goosecoin-main");
+    BOOST_CHECK(auxpow::GoosePoWHash(ParseHex(GOOSE_VECTORS[0].header)).GetHex() != GOOSE_VECTORS[0].pow_hash);
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_goose_commitment_is_bound)
+{
+    const int chain = CAuxPowBlockHeader::WATTX_CHAIN_ID;
+    BOOST_CHECK(GooseProof(GOOSE_AUX_HASH).Check(GOOSE_AUX_HASH, chain));
+
+    // Work for one aux block proves no other, and no other chain id.
+    BOOST_CHECK(!GooseProof(GOOSE_AUX_HASH).Check(uint256S("01"), chain));
+    BOOST_CHECK(!GooseProof(GOOSE_AUX_HASH).Check(GOOSE_AUX_HASH, chain + 1));
+
+    // Every bit of the commitment counts.
+    CAuxPow flipped = GooseProof(GOOSE_AUX_HASH);
+    flipped.parentHeaderRaw[auxpow::GOOSE_MINER_OFFSET + 31] ^= 1;
+    BOOST_CHECK(!flipped.Check(GOOSE_AUX_HASH, chain));
+
+    // The commitment elsewhere in the header, or in a coinbase, does not count.
+    CAuxPow moved = GooseProof(GOOSE_AUX_HASH);
+    std::swap_ranges(moved.parentHeaderRaw.begin() + auxpow::GOOSE_MINER_OFFSET,
+                     moved.parentHeaderRaw.begin() + auxpow::GOOSE_MINER_OFFSET + 32,
+                     moved.parentHeaderRaw.begin() + auxpow::GOOSE_MINER_OFFSET + 32);
+    const uint256 root = auxpow::CalcAuxChainMerkleRoot(GOOSE_AUX_HASH, chain);
+    const auto tag = auxpow::BuildMergeMiningTag(root, 0);
+    moved.coinbaseTxMut.vin.resize(1);
+    moved.coinbaseTxMut.vin[0].scriptSig = CScript(tag.begin(), tag.end());
+    BOOST_CHECK(!moved.Check(GOOSE_AUX_HASH, chain));
+
+    // The time the window rule reads must be the mined one.
+    CAuxPow time = GooseProof(GOOSE_AUX_HASH);
+    time.parentBlock.timestamp += 1;
+    BOOST_CHECK(!time.Check(GOOSE_AUX_HASH, chain));
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_goose_wrong_size_fails_closed)
+{
+    for (const size_t size : {size_t{0}, size_t{80}, size_t{190}, size_t{193}, size_t{195}}) {
+        CAuxPow proof = GooseProof(GOOSE_AUX_HASH);
+        proof.parentHeaderRaw.resize(size);
+        BOOST_CHECK(!proof.Check(GOOSE_AUX_HASH, CAuxPowBlockHeader::WATTX_CHAIN_ID));
+        BOOST_CHECK(proof.GetParentBlockPoWHash() == AllOnesHash());
+    }
+}
+
+BOOST_AUTO_TEST_CASE(goose_payout_address)
+{
+    using merged_stratum::ParseGooseAddress;
+    // A pair printed by GooseCoin's own goosewallet
+    const std::string text = "goose16zcffwmh9rxkyk7q58u0r5fcrpy6sua0n5q358lgzycsw9rzmzmsu3k5yz";
+    const std::string hex = "d0b094bb7728cd625bc0a1f8f1d1381849a873af9d011a1fe81131071462d8b7";
+    BOOST_CHECK_EQUAL(ParseGooseAddress(text).value_or(""), hex);
+    BOOST_CHECK_EQUAL(ParseGooseAddress(hex).value_or(""), hex);
+    BOOST_CHECK_EQUAL(ParseGooseAddress(ToUpper(hex)).value_or(""), hex);
+
+    std::string typo = text;
+    typo.back() = typo.back() == 'q' ? 'p' : 'q';
+    for (const std::string& bad : {typo, std::string{}, std::string{"aa"}, hex.substr(2), hex + "00",
+                                   std::string(64, 'g'), std::string{"bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"}}) {
+        BOOST_CHECK_MESSAGE(!ParseGooseAddress(bad), bad);
+    }
+    // Reserved: GooseCoin would refuse the whole pool's block.
+    BOOST_CHECK(!ParseGooseAddress(std::string(64, '0')));
+    BOOST_CHECK(!ParseGooseAddress(std::string(62, '0') + "01"));
+}
+
+BOOST_AUTO_TEST_CASE(goose_payout_window)
+{
+    const std::string a(64, 'a'), b(64, 'b'), c(64, 'c');
+    merged_stratum::GooseShareWindow w;
+    BOOST_CHECK_EQUAL(w.SplitHex(), "");
+
+    // Oldest member first, whatever the order of the addresses.
+    w.Add(b); w.Add(a); w.Add(b);
+    BOOST_CHECK_EQUAL(w.SplitHex(), b + "00000002" + a + "00000001");
+
+    // 512 shares at least: older ones fall out.
+    for (int i = 0; i < 510; ++i) w.Add(c);
+    BOOST_CHECK_EQUAL(w.SplitHex(), a + "00000001" + b + "00000001" + c + "000001fe");
+
+    // Eight blocks' worth of shares, between the limits.
+    w.Resize(/*parent_difficulty=*/1'000'000, /*share_difficulty=*/1'000);
+    for (int i = 0; i < 9'000; ++i) w.Add(a);
+    BOOST_CHECK_EQUAL(w.SplitHex(), a + "00001f40");
+    w.Resize(std::numeric_limits<uint64_t>::max(), 0);
+    for (int i = 0; i < 100'001; ++i) w.Add(b);
+    BOOST_CHECK_EQUAL(w.SplitHex(), b + "000186a0");
+    w.Resize(1, 1'000);
+    BOOST_CHECK_EQUAL(w.SplitHex(), b + "00000200");
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_goose_off_by_default_on_live_networks)
+{
+    for (const auto type : {ChainType::MAIN, ChainType::TESTNET}) {
+        const auto params = CreateChainParams(ArgsManager{}, type);
+        BOOST_CHECK_EQUAL(params->GetConsensus().nGooseAuxPowHeight, std::numeric_limits<int>::max());
+        BOOST_CHECK_EQUAL(params->GetConsensus().strGooseNetId, "goosecoin-main");
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

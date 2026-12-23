@@ -226,6 +226,10 @@ RandomXMiner& GetRandomXMiner();
 // keyed with the parent chain's own seed rather than the WATTx genesis key.
 RandomXMiner& GetRandomXAuxMiner();
 
+// Context for GooseCoin parent blocks, whose RandomX key differs from Monero's:
+// sharing one context would re-key it (~0.5 s) on every switch between the two.
+RandomXMiner& GetRandomXGooseMiner();
+
 } // namespace node
 
 #endif // BITCOIN_NODE_RANDOMX_MINER_H

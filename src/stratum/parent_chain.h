@@ -27,6 +27,7 @@ enum class ParentChainAlgo {
     EQUIHASH,    // Zcash, Horizen
     X11,         // Dash
     KHEAVYHASH,  // Kaspa
+    GOOSERX,     // GooseCoin (RandomX, own header and key). Last: ports follow this order.
 };
 
 /**
@@ -129,7 +130,12 @@ struct ParentCoinbaseData {
     bool eth_hasBaseFee{false};
     bool eth_header_valid{false};
 
-    bool IsValid() const { return !coinbase_tx.empty() || header_snapshot || eth_header_valid; }
+    // GooseCoin: the 186 header bytes before the nonce, and the block body.
+    std::vector<uint8_t> goose_header;
+    std::vector<uint8_t> goose_body;
+    std::string goose_split;  // who the block pays (GooseShareWindow::SplitHex); empty: the pool
+
+    bool IsValid() const { return !coinbase_tx.empty() || header_snapshot || eth_header_valid || !goose_header.empty(); }
 };
 
 /**

@@ -92,6 +92,7 @@ public:
         request << "Host: " << m_config.daemon_host << ":" << m_config.daemon_port << "\r\n";
         request << "Content-Type: application/json\r\n";
         request << auth_header;
+        request << ExtraHeaders();
         request << "Content-Length: " << body.length() << "\r\n";
         request << "Connection: close\r\n\r\n";
         request << body;
@@ -206,6 +207,9 @@ public:
 
 protected:
     ParentChainConfig m_config;
+
+    // Further request headers for HttpPost, each ending in CRLF.
+    virtual std::string ExtraHeaders() const { return ""; }
 
     // Helper: Read varint from buffer
     static size_t ReadVarint(const std::vector<uint8_t>& data, size_t pos, uint64_t& value) {

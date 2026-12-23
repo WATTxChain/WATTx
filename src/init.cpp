@@ -10,6 +10,7 @@
 #include <kernel/checks.h>
 
 #include <addrman.h>
+#include <auxpow/auxpow.h>
 #include <banman.h>
 #include <blockfilter.h>
 #include <chain.h>
@@ -1022,6 +1023,7 @@ bool AppInitBasicSetup(const ArgsManager& args, std::atomic<int>& exit_status)
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
     const CChainParams& chainparams = Params();
+    auxpow::SetGooseNetId(chainparams.GetConsensus().strGooseNetId);
     // ********************************************************* Step 2: parameter interactions
 
     // also see: InitParameterInteraction()

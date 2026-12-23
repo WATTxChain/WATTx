@@ -52,6 +52,16 @@ RandomXMiner& GetRandomXAuxMiner() {
     return *g_randomx_aux_miner;
 }
 
+static std::unique_ptr<RandomXMiner> g_randomx_goose_miner;
+
+RandomXMiner& GetRandomXGooseMiner() {
+    static std::once_flag flag;
+    std::call_once(flag, []() {
+        g_randomx_goose_miner = std::make_unique<RandomXMiner>();
+    });
+    return *g_randomx_goose_miner;
+}
+
 RandomXMiner::RandomXMiner() {
     m_flags = GetRecommendedFlags();
     LogPrintf("RandomX: Initialized with flags 0x%x (AES=%d, JIT=%d)\n",

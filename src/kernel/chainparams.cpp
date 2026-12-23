@@ -949,6 +949,10 @@ public:
         consensus.nRandomXActivationHeight = 1; // RandomX active from block 1
         consensus.nX25XActivationHeight = 1; // X25X active from block 1 (genesis uses SHA256d)
 
+        // GooseCoin parent proofs, against GooseCoin's own rehearsal network
+        consensus.nGooseAuxPowHeight = 1;
+        consensus.strGooseNetId = "goosecoin-main-rehearsal";
+
         // Privacy - Activate at block 1 for regtest (immediate testing)
         consensus.nPrivacyActivationHeight = 1;
         consensus.nFcmpActivationHeight = 1;

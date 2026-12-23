@@ -10,6 +10,7 @@
 #include <stratum/parent_chain_equihash.h>
 #include <stratum/parent_chain_x11.h>
 #include <stratum/parent_chain_kaspa.h>
+#include <stratum/parent_chain_goose.h>
 
 namespace merged_stratum {
 
@@ -51,6 +52,9 @@ std::unique_ptr<IParentChainHandler> ParentChainFactory::Create(const ParentChai
         case ParentChainAlgo::KHEAVYHASH:
             return std::make_unique<KaspaChainHandler>(config);
 
+        case ParentChainAlgo::GOOSERX:
+            return std::make_unique<GooseChainHandler>(config);
+
         default:
             return nullptr;
     }
@@ -65,6 +69,7 @@ std::vector<ParentChainAlgo> ParentChainFactory::GetSupportedAlgos() {
         ParentChainAlgo::EQUIHASH,
         ParentChainAlgo::X11,
         ParentChainAlgo::KHEAVYHASH,
+        ParentChainAlgo::GOOSERX,
     };
 }
 
@@ -77,6 +82,7 @@ std::string ParentChainFactory::AlgoToString(ParentChainAlgo algo) {
         case ParentChainAlgo::EQUIHASH:   return "equihash";
         case ParentChainAlgo::X11:        return "x11";
         case ParentChainAlgo::KHEAVYHASH: return "kheavyhash";
+        case ParentChainAlgo::GOOSERX:    return "gooserx";
         default:                          return "unknown";
     }
 }
@@ -98,6 +104,8 @@ ParentChainAlgo ParentChainFactory::StringToAlgo(const std::string& name) {
         return ParentChainAlgo::X11;
     } else if (name == "kheavyhash" || name == "kaspa") {
         return ParentChainAlgo::KHEAVYHASH;
+    } else if (name == "gooserx" || name == "goosecoin") {
+        return ParentChainAlgo::GOOSERX;
     }
     return ParentChainAlgo::SHA256D;  // Default
 }

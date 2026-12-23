@@ -340,6 +340,7 @@ uint8_t AlgoToX25XId(ParentChainAlgo algo)
         case ParentChainAlgo::EQUIHASH:   return 0x04;
         case ParentChainAlgo::X11:        return 0x05;
         case ParentChainAlgo::KHEAVYHASH: return 0x07;
+        case ParentChainAlgo::GOOSERX:    return 0x03;  // RandomX, the same WATTx difficulty as Monero
     }
     return 0x00;
 }
@@ -374,6 +375,7 @@ MultiMergedStratumServer::Dashboard MultiMergedStratumServer::GetDashboard() con
         {ParentChainAlgo::EQUIHASH,   "equihash"},
         {ParentChainAlgo::X11,        "x11"},
         {ParentChainAlgo::KHEAVYHASH, "kheavyhash"},
+        {ParentChainAlgo::GOOSERX,    "gooserx"},
     };
 
     for (const auto& [algo, port] : m_algo_ports) {
@@ -614,6 +616,7 @@ void MultiMergedStratumServer::ParentPollerThread(const std::string& chain_name)
 
     auto& handler = handler_it->second;
     uint64_t last_height = 0;
+    uint256 last_wtx_tip;
 
     while (m_running.load()) {
         std::string hashing_blob, full_template, seed_hash;
@@ -627,6 +630,17 @@ void MultiMergedStratumServer::ParentPollerThread(const std::string& chain_name)
                           chain_name, height);
                 last_height = height;
                 NotifyNewParentBlock(chain_name);
+            }
+
+            // GooseCoin blocks are 30 s apart: without this, miners would work on a dead
+            // WATTx block until the next one. RandomX loses nothing by changing jobs.
+            // Only while goosenode answers, so a tip change during an outage is not missed.
+            if (handler->GetAlgo() == ParentChainAlgo::GOOSERX && m_wattx_mining) {
+                const auto tip = m_wattx_mining->getTip();
+                if (tip && tip->hash != last_wtx_tip) {
+                    if (!last_wtx_tip.IsNull()) NotifyNewParentBlock(chain_name);
+                    last_wtx_tip = tip->hash;
+                }
             }
         }
 
@@ -1378,6 +1392,21 @@ void MultiMergedStratumServer::HandleLogin(int client_id, const std::string& id,
         parent_address = login;
     }
 
+    // GooseCoin blocks pay the miners' own addresses: say so now if this one cannot be paid.
+    if (ClientAlgo(client_id) == ParentChainAlgo::GOOSERX) {
+        const auto address = ParseGooseAddress(parent_address);
+        if (!address) {
+            SendError(client_id, id, -1, "Not a GooseCoin address. Log in as GOOSE_ADDRESS+WATTX_ADDRESS.WORKER");
+            return;
+        }
+        parent_address = *address;
+        // Never mine a missing or mistyped WATTx address into the pool's own wallet.
+        if (!IsValidDestinationString(wtx_address)) {
+            SendError(client_id, id, -1, "Not a WATTx address. Log in as GOOSE_ADDRESS+WATTX_ADDRESS.WORKER");
+            return;
+        }
+    }
+
     if (wtx_address.empty()) {
         wtx_address = m_config.wattx_wallet_address;
     }
@@ -1429,6 +1458,7 @@ void MultiMergedStratumServer::HandleLogin(int client_id, const std::string& id,
     if (job.algo == ParentChainAlgo::RANDOMX) {
         oss << "\"algo\":\"rx/0\",";
     }
+    oss << GooseJobFields(job);
     oss << "\"height\":" << job.parent_height;
     if (!job.seed_hash.empty()) {
         oss << ",\"seed_hash\":\"" << job.seed_hash << "\"";
@@ -1694,6 +1724,15 @@ std::string MultiMergedStratumServer::XmrigTargetHex(const MultiAlgoJob& job) {
     return out;
 }
 
+// GooseCoin is stock RandomX over another header: an 8-byte nonce at 186, and the hash
+// compared as a BIG-endian number. `target` cannot say that, so jobs carry these too.
+// The algo name keeps a stock XMRig from mining (and submitting) at the wrong offset.
+std::string MultiMergedStratumServer::GooseJobFields(const MultiAlgoJob& job) {
+    if (job.algo != ParentChainAlgo::GOOSERX) return "";
+    return strprintf("\"algo\":\"rx/goose\",\"nonce_offset\":%u,\"nonce_size\":8,\"share_target\":\"%s\",",
+                     (unsigned)auxpow::GOOSE_NONCE_OFFSET, XmrigJobTarget(job).GetHex());
+}
+
 void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
     // Find primary chain for this algorithm
     auto primary_it = m_algo_primary_chain.find(algo);
@@ -1802,6 +1841,14 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
         }
 
         if (job.wattx_template) {
+            if (algo == ParentChainAlgo::GOOSERX) {
+                const arith_uint256 share_target = UintToArith256(EffectiveShareTarget(primary_it->second));
+                std::lock_guard<std::mutex> lock(m_jobs_mutex);
+                m_goose_window.Resize(job.parent_difficulty,
+                                      (~arith_uint256() / (share_target == 0 ? arith_uint256(1) : share_target)).GetLow64());
+                job.coinbase_data.goose_split = m_goose_window.SplitHex();
+            }
+
             // Chains whose daemon commits the tag itself (kaspa extraData, ethash
             // extraData) fetch/commit the tagged template now that the tag is known;
             // the tagged template carries its own target/timestamp, so re-snapshot it.
@@ -1809,6 +1856,10 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
             if (tagged_ok && !job.coinbase_data.parent_target.IsNull()) {
                 job.parent_target = job.coinbase_data.parent_target;
             }
+
+            // GooseCoin: without the committed template a share could not be proven.
+            // The next poll or timeout tries again; miners keep their last good job.
+            if (algo == ParentChainAlgo::GOOSERX && !tagged_ok) return;
 
             // Ethash is trustless: the proof needs the full-header snapshot whose
             // extraData commits to THIS aux block. If PrepareTaggedTemplate could not
@@ -1827,6 +1878,9 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
         }
     }
 
+    // GooseCoin has no job at all without a WATTx template to commit to.
+    if (algo == ParentChainAlgo::GOOSERX && job.hashing_blob.empty()) return;
+
     // Store job
     {
         std::lock_guard<std::mutex> lock(m_jobs_mutex);
@@ -1837,6 +1891,8 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
         int64_t now = GetTime();
         for (auto it = m_jobs.begin(); it != m_jobs.end();) {
             if (now - it->second.created_at > m_config.job_timeout_seconds * 10) {
+                m_goose_seen.erase(it->first);
+                m_wtx_landed.erase(it->first);
                 it = m_jobs.erase(it);
             } else {
                 ++it;
@@ -1896,12 +1952,14 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
     const std::string& chain_name = primary_it->second;
 
     // Get client's WATTx address for luck calculation
-    std::string wtx_address;
+    std::string wtx_address, parent_address;
     {
         std::lock_guard<std::mutex> lock(m_clients_mutex);
         auto it = m_clients.find(client_id);
         if (it != m_clients.end() && it->second) {
             wtx_address = it->second->wtx_address;
+            auto addr_it = it->second->chain_addresses.find(chain_name);
+            if (addr_it != it->second->chain_addresses.end()) parent_address = addr_it->second;
         }
     }
 
@@ -1999,6 +2057,24 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
         result_bytes.assign(pow.begin(), pow.end());
     }
 
+    // GooseCoin: never trust the submitted result; hash the header with the 8 nonce bytes.
+    if (job.algo == ParentChainAlgo::GOOSERX) {
+        std::vector<uint8_t> blob = ParseHex(job.hashing_blob);
+        const std::vector<uint8_t> nb = ParseHex(nonce);
+        if (blob.size() != auxpow::GOOSE_HEADER_SIZE || nb.size() != 8) return false;
+        {
+            // One nonce counts once, whatever the case of its hex and whoever sends it.
+            std::lock_guard<std::mutex> lock(m_jobs_mutex);
+            if (!m_goose_seen[job_id].insert(ReadLE64(nb.data())).second) {
+                LogPrintf("MultiMergedStratum: Client %d sent a duplicate goosecoin share\n", client_id);
+                return false;
+            }
+        }
+        std::copy(nb.begin(), nb.end(), blob.begin() + auxpow::GOOSE_NONCE_OFFSET);
+        const uint256 pow = handler->CalculatePoWHash(blob, "");
+        result_bytes.assign(pow.begin(), pow.end());
+    }
+
     uint256 submitted_hash;
     std::memcpy(submitted_hash.data(), result_bytes.data(), 32);
     arith_uint256 hash_arith = UintToArith256(submitted_hash);
@@ -2058,11 +2134,25 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
 
     // Check WATTx target with luck adjustment
     bool meets_wtx = (hash_arith <= UintToArith256(adjusted_wtx_target));
+    if (meets_wtx) {
+        std::lock_guard<std::mutex> lock(m_jobs_mutex);
+        meets_wtx = !m_wtx_landed.count(job_id);
+    }
 
     // This share passed the pool gate: if it also meets the matching genesis chain's
     // target, forward it (queued, never blocks the stratum).
     m_genesis_aux.MaybeSubmitShare(job.genesis_work, AlgoToX25XId(job.algo), job.wattx_aux_header_hex,
                                    job.payout_coinbase, job.wattx_coinbase_branch, hash_arith);
+
+    // GooseCoin pays by share count. A share for a height that is already mined could not
+    // have won a block, so it does not count.
+    if (job.algo == ParentChainAlgo::GOOSERX) {
+        std::lock_guard<std::mutex> lock(m_jobs_mutex);
+        const auto cur = m_current_jobs.find(job.algo);
+        if (cur != m_current_jobs.end() && cur->second.parent_height == job.parent_height) {
+            if (const auto address = ParseGooseAddress(parent_address)) m_goose_window.Add(*address);
+        }
+    }
 
     // Update statistics. Reaching here means the share already passed the pool
     // difficulty gate, so it counts as an accepted pool SHARE for hashrate estimation
@@ -2188,6 +2278,10 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
                     n64 |= uint64_t(nb[i]) << (8 * i);
                 submit_blob = job.coinbase_data.kaspa_template_id + ":" + std::to_string(n64);
             }
+        } else if (algo == ParentChainAlgo::GOOSERX) {
+            // Header, the 8 nonce bytes, body.
+            submit_blob = HexStr(job.coinbase_data.goose_header) + ToLower(nonce) +
+                          HexStr(job.coinbase_data.goose_body);
         } else {
             // Bitcoin-style (SHA256D, SCRYPT, X11):
             // Full block = 80B header + CompactSize(tx_count) + coinbase + raw_txs
@@ -2282,6 +2376,8 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
             extra_data = nonce + ":" + proto_extra;  // 32-byte nonce hex : solution hex
         } else if (handler->GetAlgo() == ParentChainAlgo::KHEAVYHASH) {
             extra_data = nonce;  // submitted nonce bytes verbatim (LE, ≤8 bytes)
+        } else if (handler->GetAlgo() == ParentChainAlgo::GOOSERX) {
+            extra_data = nonce;  // exactly 8 bytes, checked above
         } else if (!proto_extra.empty()) {
             extra_data = proto_extra;
         }
@@ -2319,6 +2415,10 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
 
             if (success) {
                 m_wtx_blocks_found++;
+                {
+                    std::lock_guard<std::mutex> lock(m_jobs_mutex);
+                    m_wtx_landed.insert(job_id);
+                }
                 LogPrintf("MultiMergedStratum: Client %d found WATTx block via %s!\n",
                           client_id, primary_it->second);
             }
@@ -2396,6 +2496,7 @@ void MultiMergedStratumServer::SendJob(int client_id, const MultiAlgoJob& job,
     if (job.algo == ParentChainAlgo::RANDOMX) {
         oss << "\"algo\":\"rx/0\",";
     }
+    oss << GooseJobFields(job);
     oss << "\"height\":" << job.parent_height;
     if (!job.seed_hash.empty()) {
         oss << ",\"seed_hash\":\"" << job.seed_hash << "\"";
@@ -2478,6 +2579,10 @@ void MultiMergedStratumServer::UpdateCoinHashrates() {
             // Using 600 seconds (10 min) as default block time
             uint64_t block_time = 600;
             stats.network_hashrate = (difficulty * 0x100000000ULL) / block_time;
+            if (stats.algo == ParentChainAlgo::GOOSERX) {
+                // 30-second blocks; dividing first keeps the product in 64 bits
+                stats.network_hashrate = std::max<uint64_t>(1, difficulty / 30) * 0x100000000ULL;
+            }
         }
 
         // Calculate pool hashrate from recent shares
