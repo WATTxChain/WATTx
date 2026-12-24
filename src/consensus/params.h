@@ -12,6 +12,7 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#include <string>
 #include <vector>
 
 namespace Consensus {
@@ -401,6 +402,13 @@ struct Params {
 
     /** Height at which AuxPoW (merged mining with Monero) becomes active */
     int nAuxPowActivationHeight{210000}; // Activate merged mining at block 210,000
+
+    /** Height from which GooseCoin (RandomX) parent proofs are accepted. Nodes without
+     *  this rule reject such blocks, so setting it on a live network is a hard fork. */
+    int nGooseAuxPowHeight{std::numeric_limits<int>::max()};
+
+    /** GooseCoin network whose proofs count (its name is part of the RandomX key) */
+    std::string strGooseNetId{"goosecoin-main"};
 
     /** WATTx chain ID for merged mining (prevents cross-chain replay) */
     int32_t nAuxPowChainId{0x5754}; // "WT" in hex

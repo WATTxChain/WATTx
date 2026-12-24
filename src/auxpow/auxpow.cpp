@@ -9,9 +9,13 @@
 #include <logging.h>
 #include <node/randomx_miner.h>
 #include <streams.h>
+#include <sync.h>
 #include <util/strencodings.h>
 
+#include <crypto/common.h>
+#include <crypto/sha3.h>
 #include <cstring>
+#include <mutex>
 
 // Multi-algo PoW hash functions
 #include <eth_client/utils/libscrypt/libscrypt.h>
@@ -417,6 +421,29 @@ bool CAuxPow::Check(const uint256& hashAuxBlock, int expectedChainId) const {
         return true;
     }
 
+    // GooseCoin: the header is the RandomX input and holds the commitment itself
+    // (the `miner` field), so no coinbase or merkle proof is needed: work on this
+    // header is work on this aux block and on no other.
+    if (GetParentAlgo() == AuxPowAlgo::GOOSERX) {
+        if (parentHeaderRaw.size() != auxpow::GOOSE_HEADER_SIZE) {
+            LogPrintf("AuxPoW(goosecoin): parent header must be %u bytes, got %u\n",
+                      (unsigned)auxpow::GOOSE_HEADER_SIZE, (unsigned)parentHeaderRaw.size());
+            return false;
+        }
+        const uint256 expectedRoot = auxpow::CalcAuxChainMerkleRoot(hashAuxBlock, nChainId);
+        if (std::memcmp(parentHeaderRaw.data() + auxpow::GOOSE_MINER_OFFSET,
+                        expectedRoot.begin(), 32) != 0) {
+            LogPrintf("AuxPoW(goosecoin): header does not commit to aux block\n");
+            return false;
+        }
+        // The time-window rule reads parentBlock.timestamp; tie it to the mined header.
+        if (parentBlock.timestamp != ReadLE64(parentHeaderRaw.data() + auxpow::GOOSE_TIME_OFFSET)) {
+            LogPrintf("AuxPoW(goosecoin): timestamp differs from the mined header\n");
+            return false;
+        }
+        return true;
+    }
+
     // SECURITY: bind the proof-of-work to the commitment for the 80-byte-header
     // parent chains (sha256d/scrypt/x11). GetParentBlockPoWHash() hashes the raw
     // 80-byte header, so its merkle-root field (bytes 36..68) MUST equal the
@@ -556,6 +583,10 @@ static bool ParseEthashV2(const std::vector<uint8_t>& raw,
 }
 
 uint256 CAuxPow::GetParentBlockPoWHash() const {
+    // Before the empty-raw fallback below: a GooseCoin proof without its header
+    // must fail, not be hashed as a Monero blob.
+    if (GetParentAlgo() == AuxPowAlgo::GOOSERX) return auxpow::GoosePoWHash(parentHeaderRaw);
+
     // If no raw bytes or algo is RANDOMX, fall back to Monero blob via parentBlock
     if (parentHeaderRaw.empty() || parentAlgoId == static_cast<uint8_t>(AuxPowAlgo::RANDOMX)) {
         return parentBlock.GetPoWHash();
@@ -808,6 +839,57 @@ std::vector<uint8_t> BuildMergeMiningTag(const uint256& merkleRoot, uint8_t dept
     tag.insert(tag.end(), merkleRoot.begin(), merkleRoot.end());
 
     return tag;
+}
+
+namespace {
+Mutex g_goose_net_mutex;
+std::string g_goose_net_id GUARDED_BY(g_goose_net_mutex){"goosecoin-main"};
+} // namespace
+
+void SetGooseNetId(const std::string& net_id) {
+    LOCK(g_goose_net_mutex);
+    g_goose_net_id = net_id;
+}
+
+std::string GetGooseNetId() {
+    LOCK(g_goose_net_mutex);
+    return g_goose_net_id;
+}
+
+uint256 GooseEpochKey(const std::string& net_id, uint64_t height) {
+    const std::string tag = net_id + "/randomx-key";
+    const unsigned char len = static_cast<unsigned char>(tag.size());
+    unsigned char epoch[8];
+    WriteLE64(epoch, height / GOOSE_EPOCH_BLOCKS);
+    uint256 key;
+    SHA3_256()
+        .Write({&len, 1})
+        .Write({reinterpret_cast<const unsigned char*>(tag.data()), tag.size()})
+        .Write(epoch)
+        .Finalize({key.begin(), 32});
+    return key;
+}
+
+uint256 GoosePoWHash(const std::vector<uint8_t>& header) {
+    if (header.size() != GOOSE_HEADER_SIZE) return MaxHash();
+    const uint256 key = GooseEpochKey(GetGooseNetId(), ReadLE64(header.data() + GOOSE_HEIGHT_OFFSET));
+
+    // Keying and hashing are two calls on a shared context; hold one lock over both
+    // so that a caller on another epoch cannot re-key it in between.
+    static std::mutex rx_mutex;
+    std::lock_guard<std::mutex> lock(rx_mutex);
+    auto& miner = node::GetRandomXGooseMiner();
+    if (!miner.ReinitializeIfNeeded(key.data(), 32)) {
+        LogPrintf("AuxPoW(goosecoin): RandomX init failed\n");
+        return MaxHash();
+    }
+    uint256 raw;
+    miner.CalculateHash(header.data(), header.size(), raw.data());
+    // CalculateHash() reports failure as an all-zero hash, which would meet every target.
+    if (raw.IsNull()) return MaxHash();
+    uint256 result;
+    std::reverse_copy(raw.begin(), raw.end(), result.begin());
+    return result;
 }
 
 uint256 MoneroTxHash(const std::vector<uint8_t>& tx_bytes) {

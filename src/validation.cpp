@@ -6517,6 +6517,19 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
 {
     const int nHeight = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;
 
+    // GooseCoin parent proofs count from their activation height, for RandomX blocks only.
+    // The proof is not covered by the block hash, so report a mutation: the same block
+    // with another proof may be valid, and its index entry must not be marked failed.
+    if (block.HasAuxPowFlag() && block.auxpow &&
+        block.auxpow->GetParentAlgo() == AuxPowAlgo::GOOSERX) {
+        if (nHeight < chainman.GetConsensus().nGooseAuxPowHeight) {
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "auxpow-goose-not-active", "GooseCoin merged mining not active at this height");
+        }
+        if (x25x::GetBlockAlgorithm(block.nVersion) != x25x::Algorithm::RANDOMX) {
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "auxpow-goose-algo", "GooseCoin proof on a block of another algorithm");
+        }
+    }
+
     // Enforce BIP113 (Median Time Past).
     bool enforce_locktime_median_time_past{false};
     if (pindexPrev != nullptr && DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_CSV)) {

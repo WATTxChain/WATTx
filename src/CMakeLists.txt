@@ -496,6 +496,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   stratum/mining_rewards.cpp
   stratum/parent_chain.cpp
   stratum/multi_merged_stratum.cpp
+  stratum/genesis_aux.cpp
   bridge/bridge_node.cpp
   anchor/evm_anchor.cpp
   anchor/private_swap.cpp

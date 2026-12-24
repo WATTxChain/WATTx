@@ -9,6 +9,7 @@
 #include <primitives/transaction.h>
 #include <serialize.h>
 #include <uint256.h>
+#include <string>
 #include <vector>
 #include <auxpow/auxpow_proof.h>
 
@@ -162,6 +163,37 @@ std::vector<uint8_t> BuildMergeMiningTag(const uint256& merkleRoot, uint8_t dept
  * hash is null. `tx_bytes` holds the tx PREFIX (version..extra), as parsed from
  * the block template.
  */
+/**
+ * GooseCoin (HEADER_FORMAT 1) parent header: 194 bytes, little-endian integers.
+ *   0 version u16 | 2 height u64 | 10 prev[32] | 42 time u64 | 50 target[32] BE |
+ *   82 miner[32] | 114 body_root[32] | 146 state_root[32] | 178 extranonce u64 |
+ *   186 nonce u64
+ * GooseCoin lets a block name any non-reserved address as `miner` and pays the
+ * members of the split section instead, so `miner` carries the 32-byte WATTx
+ * commitment (CalcAuxChainMerkleRoot) directly inside the RandomX input.
+ */
+static constexpr size_t GOOSE_HEADER_SIZE = 194;
+static constexpr size_t GOOSE_HEIGHT_OFFSET = 2;
+static constexpr size_t GOOSE_TIME_OFFSET = 42;
+static constexpr size_t GOOSE_TARGET_OFFSET = 50;
+static constexpr size_t GOOSE_MINER_OFFSET = 82;
+static constexpr size_t GOOSE_NONCE_OFFSET = 186;
+static constexpr uint64_t GOOSE_EPOCH_BLOCKS = 4096;
+
+/** GooseCoin network whose RandomX keys are accepted ("goosecoin-main" by default).
+ *  Set once at startup from Consensus::Params::strGooseNetId. */
+void SetGooseNetId(const std::string& net_id);
+std::string GetGooseNetId();
+
+/** RandomX key of the epoch `height` is in: SHA3-256(len(tag) || tag || u64le(epoch)),
+ *  tag = net_id + "/randomx-key". Returned in raw byte order. */
+uint256 GooseEpochKey(const std::string& net_id, uint64_t height);
+
+/** GooseCoin PoW hash of a 194-byte header. GooseCoin compares the hash as a
+ *  big-endian number, so the bytes are returned reversed: UintToArith256() then
+ *  yields GooseCoin's own value. All-FF (never meets a target) on any error. */
+uint256 GoosePoWHash(const std::vector<uint8_t>& header);
+
 uint256 MoneroTxHash(const std::vector<uint8_t>& tx_bytes);
 
 /**

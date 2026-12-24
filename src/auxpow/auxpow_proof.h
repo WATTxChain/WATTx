@@ -101,6 +101,7 @@ enum class AuxPowAlgo : uint8_t {
     EQUIHASH   = 4,  // Zcash Equihash   — 140-byte header + solution bytes
     X11        = 5,  // Dash X11         — 80-byte header
     KHEAVYHASH = 6,  // Kaspa kHeavyHash — kaspa-specific header bytes
+    GOOSERX    = 7,  // GooseCoin RandomX — 194-byte header (gated by nGooseAuxPowHeight)
 };
 
 /**
@@ -134,6 +135,7 @@ public:
     //   SHA256D/SCRYPT/X11/KHEAVYHASH: 80-byte Bitcoin-style header
     //   ETHASH:     32B header_hash + 8B nonce_LE + 32B mix_hash = 72 bytes
     //   EQUIHASH:   140-byte header (without solution) + solution bytes
+    //   GOOSERX:    the 194-byte GooseCoin header, exactly as mined
     std::vector<uint8_t> parentHeaderRaw;
 
     CAuxPow() : nChainId(0) {}

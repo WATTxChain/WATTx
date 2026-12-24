@@ -1162,6 +1162,12 @@ public:
         return block.GetHash();
     }
 
+    CBlockHeader getAuxPowBlockHeader(CTransactionRef coinbase) override
+    {
+        CBlock& base_block = m_block_template->block;
+        return buildAuxPowBlock(base_block.nVersion, base_block.nTime, 0, coinbase).GetBlockHeader();
+    }
+
     bool submitAuxPowSolution(uint32_t version, uint32_t timestamp, uint32_t nonce,
                                CTransactionRef coinbase, std::shared_ptr<CAuxPow> auxpow_proof) override
     {
