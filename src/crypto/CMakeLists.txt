@@ -60,12 +60,48 @@ add_library(bitcoin_crypto STATIC EXCLUDE_FROM_ALL
   kheavyhash/kheavyhash.cpp
 )
 
+# HelpTheHomeless X25X for its merged-mining parent path. Third-party code: its symbols
+# get a prefix (rename.h) and its warnings are not ours to fix.
+add_library(x25xhth STATIC EXCLUDE_FROM_ALL
+  x25xhth/x25xhth.cpp
+  x25xhth/tiger.cpp
+  x25xhth/lyra2.cpp
+  x25xhth/sponge.cpp
+  x25xhth/blake.c
+  x25xhth/bmw.c
+  x25xhth/groestl.c
+  x25xhth/skein.c
+  x25xhth/jh.c
+  x25xhth/keccak.c
+  x25xhth/luffa.c
+  x25xhth/cubehash.c
+  x25xhth/shavite.c
+  x25xhth/simd.c
+  x25xhth/echo.c
+  x25xhth/hamsi.c
+  x25xhth/fugue.c
+  x25xhth/shabal.c
+  x25xhth/whirlpool.c
+  x25xhth/sph_sha2.c
+  x25xhth/sph_sha2big.c
+  x25xhth/haval.c
+  x25xhth/gost_streebog.c
+  x25xhth/panama.c
+  x25xhth/lane.c
+  x25xhth/blake2s.c
+  x25xhth/SWIFFTX/SWIFFTX.c
+)
+target_include_directories(x25xhth PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(x25xhth PRIVATE -w -include ${CMAKE_CURRENT_SOURCE_DIR}/x25xhth/rename.h)
+set_target_properties(x25xhth PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_link_libraries(bitcoin_crypto
   PRIVATE
     core_interface
     ethash
     randomx
     libscrypt
+    x25xhth
     wattx_mining
 )
 

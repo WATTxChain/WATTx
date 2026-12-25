@@ -10,9 +10,9 @@ science vault. That is GooseCoin's rule for every miner.
 
 ## Activation
 
-WATTx nodes accept GooseCoin proofs from `Consensus::Params::nGooseAuxPowHeight`. It is off
-(`INT_MAX`) on every network except regtest. Nodes without this code reject such blocks, so
-turning it on for mainnet is a hard fork: pick a height, release, and let nodes upgrade first.
+WATTx nodes accept GooseCoin proofs from `Consensus::Params::nAuxPowForkHeight`, together with
+HelpTheHomeless (X25X) proofs. This is a hard fork: older nodes reject such blocks, so every
+node must run this version before that height. Testnet has no height yet; regtest starts at 1.
 
 Regtest accepts proofs of `goosecoin-main-rehearsal`; every other network those of
 `goosecoin-main` (the network's name is part of the RandomX key).
@@ -44,8 +44,8 @@ Add this to the `parent_chains` of `startmultimergedstratum`:
      "address": "<pool address, 64 hex digits>",
      "chain_id": 22356, "share_difficulty": 5000}
 
-`chain_id` must be 22356. Ports are handed out in a fixed order with GooseCoin last, so
-adding it moves no other chain's port. `getmergeminingdashboard` shows the port.
+`chain_id` must be 22356. Ports are handed out in a fixed order: GooseCoin comes after the
+seven older lanes and moves none of them; HelpTheHomeless comes after GooseCoin. `getmergeminingdashboard` shows the port.
 
 Each GooseCoin block pays the miners' own addresses directly, by share count, with no pool
 fee. As in GooseCoin's own pool:

@@ -1461,13 +1461,169 @@ BOOST_AUTO_TEST_CASE(goose_payout_window)
     BOOST_CHECK_EQUAL(w.SplitHex(), b + "00000200");
 }
 
-BOOST_AUTO_TEST_CASE(auxpow_goose_off_by_default_on_live_networks)
+// ---------------------------------------------------------------------------
+// The merged-mining fork: X25X proofs, and proofs tied to the declared algorithm
+// ---------------------------------------------------------------------------
+
+namespace {
+// Mainnet HTH headers and their X25X hash; each meets the target in its nBits.
+struct X25XVector { const char* header; const char* pow_hash; };
+const X25XVector X25X_VECTORS[] = {
+    {"00000020011ce17bf5e15b5edd7ed850e471727fbff5ec9a710bd8aa7d939e33404cac48d92509272b3c37404aab7e64511d0d3165e49216ad1c776e3c00c2582b2403d4051a9b6a311b551d0014f6cd",
+     "0000002a967532f5c15efb3ba28801591aea51a8818b6cecb934b11984f2c87c"},
+    {"00000020c0bf01d3532ba770fea9e83aab067e6103dff681d6e76a9e23ac23eef3f7a7a3b8e0acf09bc15a5ef98cd3a5ad1e5c54da8dd2425f9e269187ab66dbeaf4e178ed56e46a5a324d1d00873e02",
+     "00000033a4783aafb51cc67a42870c375ed2320651d96a0b7a2bfadb10cb25f7"},
+    {"000000209b1014a2b924a5cdb4e8748830b3ec1547d59a7a79158f9774a9a2c30c17e9b1889e9edca020c609a95c459456a650bcd20f19ef89d47dd2c33bc468cd52bb1510832d6b3cb4561d801cc3d0",
+     "000000157816482eb7f9873255e812b14023486b13680b516a573a41224d177f"},
+};
+
+const uint256 X25X_AUX_HASH = uint256S("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+constexpr uint32_t X25X_TIME = 1'798'000'000;
+
+// A coinbase with a tail no WATTx transaction has, as the second-level leaf of a small tree.
+CAuxPow X25XProof(const uint256& aux_hash)
 {
-    for (const auto type : {ChainType::MAIN, ChainType::TESTNET}) {
-        const auto params = CreateChainParams(ArgsManager{}, type);
-        BOOST_CHECK_EQUAL(params->GetConsensus().nGooseAuxPowHeight, std::numeric_limits<int>::max());
-        BOOST_CHECK_EQUAL(params->GetConsensus().strGooseNetId, "goosecoin-main");
+    std::vector<uint8_t> coinbase(100, 0x11);
+    const auto tag = auxpow::BuildMergeMiningTag(auxpow::CalcAuxChainMerkleRoot(aux_hash, CAuxPowBlockHeader::WATTX_CHAIN_ID), 0);
+    coinbase.insert(coinbase.begin() + 42, tag.begin(), tag.end());
+
+    CAuxPow proof;
+    proof.parentAlgoId = static_cast<uint8_t>(AuxPowAlgo::X25X);
+    proof.nChainId = CAuxPowBlockHeader::WATTX_CHAIN_ID;
+    proof.coinbaseBranch.vHash = {uint256S("aa"), uint256S("bb")};
+    proof.coinbaseBranch.nIndex = 0;
+    proof.parentBlock.merkle_root = Hash(Hash(Hash(coinbase), uint256S("aa")), uint256S("bb"));
+    proof.parentBlock.timestamp = X25X_TIME;
+    proof.parentHeaderRaw.assign(80, 0);
+    std::copy(proof.parentBlock.merkle_root.begin(), proof.parentBlock.merkle_root.end(), proof.parentHeaderRaw.begin() + 36);
+    WriteLE32(proof.parentHeaderRaw.data() + 68, X25X_TIME);
+    proof.parentHeaderRaw.insert(proof.parentHeaderRaw.end(), coinbase.begin(), coinbase.end());
+    return proof;
+}
+
+CBlockHeader AuxHeader(uint8_t algo_id)
+{
+    CBlockHeader h;
+    h.nVersion = 0x20010000 | (algo_id << 8);
+    h.nTime = X25X_TIME;
+    h.nBits = 0x2100ffff; // easiest: only the structure of the proof is under test
+    return h;
+}
+} // namespace
+
+BOOST_AUTO_TEST_CASE(auxpow_x25x_pow_matches_hth_mainnet)
+{
+    for (const auto& v : X25X_VECTORS) {
+        CAuxPow proof;
+        proof.parentAlgoId = static_cast<uint8_t>(AuxPowAlgo::X25X);
+        proof.parentHeaderRaw = ParseHex(v.header);
+        BOOST_CHECK_EQUAL(proof.GetParentBlockPoWHash().GetHex(), v.pow_hash);
+        // What follows the header is not part of the work.
+        proof.parentHeaderRaw.resize(300, 0x5a);
+        BOOST_CHECK_EQUAL(proof.GetParentBlockPoWHash().GetHex(), v.pow_hash);
+        proof.parentHeaderRaw.resize(79);
+        BOOST_CHECK(proof.GetParentBlockPoWHash() == AllOnesHash());
     }
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_x25x_commitment_is_bound)
+{
+    const int chain = CAuxPowBlockHeader::WATTX_CHAIN_ID;
+    BOOST_CHECK(X25XProof(X25X_AUX_HASH).Check(X25X_AUX_HASH, chain));
+    BOOST_CHECK(!X25XProof(X25X_AUX_HASH).Check(uint256S("01"), chain));
+    BOOST_CHECK(!X25XProof(X25X_AUX_HASH).Check(X25X_AUX_HASH, chain + 1));
+
+    // Any byte of the header's root, the coinbase, or the branch
+    for (const size_t at : {size_t{36}, size_t{67}, size_t{80}, size_t{130}, size_t{200}}) {
+        CAuxPow p = X25XProof(X25X_AUX_HASH);
+        p.parentHeaderRaw.at(at) ^= 1;
+        BOOST_CHECK(!p.Check(X25X_AUX_HASH, chain));
+    }
+    CAuxPow branch = X25XProof(X25X_AUX_HASH);
+    branch.coinbaseBranch.vHash.pop_back();
+    BOOST_CHECK(!branch.Check(X25X_AUX_HASH, chain));
+    // Not as another transaction of the block
+    CAuxPow index = X25XProof(X25X_AUX_HASH);
+    index.coinbaseBranch.nIndex = 1;
+    BOOST_CHECK(!index.Check(X25X_AUX_HASH, chain));
+    // The time the window rule reads must be the mined one.
+    CAuxPow time = X25XProof(X25X_AUX_HASH);
+    time.parentBlock.timestamp += 1;
+    BOOST_CHECK(!time.Check(X25X_AUX_HASH, chain));
+    // Header alone, and a 64-byte "coinbase" that could be a merkle node
+    for (const size_t size : {size_t{0}, size_t{80}, size_t{144}}) {
+        CAuxPow p = X25XProof(X25X_AUX_HASH);
+        p.parentHeaderRaw.resize(size);
+        BOOST_CHECK(!p.Check(X25X_AUX_HASH, chain));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_proof_must_be_of_the_declared_algorithm)
+{
+    // Proof type -> the only block algorithm id it may stand for
+    const std::pair<AuxPowAlgo, int> pairs[] = {
+        {AuxPowAlgo::RANDOMX, 3}, {AuxPowAlgo::SHA256D, 0}, {AuxPowAlgo::SCRYPT, 1},
+        {AuxPowAlgo::ETHASH, 2}, {AuxPowAlgo::EQUIHASH, 4}, {AuxPowAlgo::X11, 5},
+        {AuxPowAlgo::KHEAVYHASH, 7}, {AuxPowAlgo::GOOSERX, 3}, {AuxPowAlgo::X25X, 6}};
+    for (const auto& [type, want] : pairs) {
+        CAuxPow proof;
+        proof.parentAlgoId = static_cast<uint8_t>(type);
+        for (int id = 0; id < 256; ++id) {
+            BOOST_CHECK_EQUAL(consensus::AuxPowAlgoMatchesBlock(AuxHeader(id), proof), id == want);
+        }
+    }
+    CAuxPow unknown;
+    for (const int type : {9, 100, 255}) {
+        unknown.parentAlgoId = type;
+        for (int id = 0; id < 256; ++id) BOOST_CHECK(!consensus::AuxPowAlgoMatchesBlock(AuxHeader(id), unknown));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_fork_height_switches_the_rules)
+{
+    Consensus::Params params = Params().GetConsensus();
+    params.nAuxPowForkHeight = 1000;
+
+    // A sound X25X proof counts from the fork, and only on an X25X block.
+    const CBlockHeader x25x = AuxHeader(6);
+    const CAuxPow proof = X25XProof(x25x.GetHash());
+    BOOST_CHECK(!consensus::CheckAuxProofOfWorkAtHeight(x25x, proof, x25x.nBits, 999, params));
+    BOOST_CHECK(consensus::CheckAuxProofOfWorkAtHeight(x25x, proof, x25x.nBits, 1000, params));
+    const CBlockHeader other = AuxHeader(0);
+    BOOST_CHECK(!consensus::CheckAuxProofOfWorkAtHeight(other, X25XProof(other.GetHash()), other.nBits, 1000, params));
+
+    // SHA256D work on a block that declares another algorithm: older versions accept
+    // it, so before the fork we must too. From the fork it is refused.
+    auto sha256d_proof = [](const CBlockHeader& h) {
+        CAuxPow p;
+        p.parentAlgoId = static_cast<uint8_t>(AuxPowAlgo::SHA256D);
+        p.nChainId = CAuxPowBlockHeader::WATTX_CHAIN_ID;
+        const auto tag = auxpow::BuildMergeMiningTag(auxpow::CalcAuxChainMerkleRoot(h.GetHash(), p.nChainId), 0);
+        p.coinbaseTxMut.vin.resize(1);
+        p.coinbaseTxMut.vin[0].scriptSig = CScript(tag.begin(), tag.end());
+        p.coinbaseTxMut.vout.resize(1);
+        p.coinbaseBranch.nIndex = 0;
+        p.parentBlock.merkle_root = CTransaction(p.coinbaseTxMut).GetHash();
+        p.parentBlock.timestamp = X25X_TIME;
+        p.parentHeaderRaw.assign(80, 0);
+        std::copy(p.parentBlock.merkle_root.begin(), p.parentBlock.merkle_root.end(), p.parentHeaderRaw.begin() + 36);
+        return p;
+    };
+    const CBlockHeader equihash = AuxHeader(4);
+    BOOST_CHECK(consensus::CheckAuxProofOfWorkAtHeight(equihash, sha256d_proof(equihash), equihash.nBits, 999, params));
+    BOOST_CHECK(!consensus::CheckAuxProofOfWorkAtHeight(equihash, sha256d_proof(equihash), equihash.nBits, 1000, params));
+    for (const int height : {999, 1000}) {
+        BOOST_CHECK(consensus::CheckAuxProofOfWorkAtHeight(other, sha256d_proof(other), other.nBits, height, params));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(auxpow_fork_heights_of_the_networks)
+{
+    const auto main = CreateChainParams(ArgsManager{}, ChainType::MAIN);
+    BOOST_CHECK_EQUAL(main->GetConsensus().nAuxPowForkHeight, 150000);
+    BOOST_CHECK_EQUAL(main->GetConsensus().strGooseNetId, "goosecoin-main");
+    const auto test = CreateChainParams(ArgsManager{}, ChainType::TESTNET);
+    BOOST_CHECK_EQUAL(test->GetConsensus().nAuxPowForkHeight, std::numeric_limits<int>::max());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

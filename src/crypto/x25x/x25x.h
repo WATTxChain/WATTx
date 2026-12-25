@@ -46,7 +46,7 @@ enum class Algorithm : uint8_t {
     RANDOMX     = 0x03,  // RandomX (Monero)
     EQUIHASH    = 0x04,  // Equihash 200,9 (ZCash)
     X11         = 0x05,  // X11 chain (Dash)
-    GHOSTRIDER  = 0x06,  // GhostRider (Raptoreum) - reserved for future
+    X25X        = 0x06,  // X25X (HelpTheHomeless) - merged mining only, from nAuxPowForkHeight
     KHEAVYHASH  = 0x07,  // kHeavyHash (Kaspa) - GPU-optimized optical mining
 
     // Special values

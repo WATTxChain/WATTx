@@ -89,11 +89,14 @@ static const std::map<Algorithm, AlgorithmInfo> g_algorithm_info = {
         true,   // supports merged mining
         1000    // base difficulty
     }},
-    {Algorithm::GHOSTRIDER, {
-        Algorithm::GHOSTRIDER,
-        "ghostrider",
-        "GhostRider (Raptoreum-compatible)",
-        false,  // disabled for now - reserved for future
+    {Algorithm::X25X, {
+        Algorithm::X25X,
+        "x25x",
+        "X25X (HelpTheHomeless, merged mining only)",
+        // Never "enabled": that would allow solo blocks, and would add an algorithm to
+        // the spacing of every past block. GetNextWorkRequiredForAlgorithm() counts it
+        // from the fork height.
+        false,
         true,   // supports merged mining
         1000    // base difficulty
     }},
@@ -189,12 +192,12 @@ bool HasSoloProofOfWork(Algorithm algo)
             return true;
 
         // Equihash's proof is a Wagner solution and the header has nowhere to
-        // put one; GhostRider has no implementation at all. Neither can be
-        // proved by hashing a header, so neither may be solo-mined. Merged
+        // put one; X25X is the parent chain's hash, of an 80-byte header. Neither can
+        // be proved by hashing our header, so neither may be solo-mined. Merged
         // mining is unaffected: AuxPoW blocks are verified by CheckAuxProofOfWork
         // against the parent block, which does carry the solution.
         case Algorithm::EQUIHASH:
-        case Algorithm::GHOSTRIDER:
+        case Algorithm::X25X:
         case Algorithm::INVALID:
             return false;
     }
@@ -544,7 +547,7 @@ uint256 HashBlockHeader(const CBlockHeader& header, Algorithm algo, uint64_t blo
             return hash::KHeavyHash(header);
 
         case Algorithm::EQUIHASH:
-        case Algorithm::GHOSTRIDER:
+        case Algorithm::X25X:
         case Algorithm::INVALID:
         default:
             // FAIL CLOSED -- an all-ones hash, which cannot be below any valid
@@ -655,8 +658,17 @@ unsigned int GetNextWorkRequiredForAlgorithm(const CBlockIndex* pindexLast,
         return UintToArith256(params.powLimit).GetCompact();
     }
 
+    const bool fork = params.IsAuxPowForkActive(pindexLast->nHeight + 1);
+
     // Find the last block that used this algorithm
     const CBlockIndex* pindexAlgoLast = MultiAlgoDifficultyManager::GetLastBlockForAlgorithm(pindexLast, algo);
+
+    // The X25X lane starts at the fork. Blocks that carried its id earlier proved
+    // something else, so they must not set its difficulty.
+    if (algo == Algorithm::X25X && fork &&
+        (pindexAlgoLast == nullptr || !params.IsAuxPowForkActive(pindexAlgoLast->nHeight))) {
+        return params.nX25XForkFirstBits;
+    }
 
     if (pindexAlgoLast == nullptr) {
         // No blocks with this algorithm yet; use default difficulty
@@ -680,7 +692,8 @@ unsigned int GetNextWorkRequiredForAlgorithm(const CBlockIndex* pindexLast,
         pindex = pindex->pprev;
     }
 
-    if (pindexAlgoPrev == nullptr) {
+    if (pindexAlgoPrev == nullptr ||
+        (algo == Algorithm::X25X && fork && !params.IsAuxPowForkActive(pindexAlgoPrev->nHeight))) {
         return pindexAlgoLast->nBits;
     }
 
@@ -690,6 +703,7 @@ unsigned int GetNextWorkRequiredForAlgorithm(const CBlockIndex* pindexLast,
 
     // Account for multi-algorithm mining: multiply target by number of enabled algorithms
     int nAlgoCount = GetEnabledAlgorithms().size();
+    if (fork) ++nAlgoCount; // X25X: one lane more, the same number of blocks overall
     if (nAlgoCount > 1) {
         nTargetSpacing *= nAlgoCount;
     }

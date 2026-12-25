@@ -6199,8 +6199,10 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
         }
 
         // Validate the AuxPoW proof
-        if (!consensus::CheckAuxProofOfWork(block, *block.auxpow, block.nBits, consensusParams)) {
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "auxpow-invalid",
+        // The proof is not covered by the block hash, so report a mutation: the same block
+        // may come again with a good proof, and must not be remembered as failed.
+        if (!consensus::CheckAuxProofOfWorkAtHeight(block, *block.auxpow, block.nBits, nHeight, consensusParams)) {
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "auxpow-invalid",
                                  "AuxPoW proof validation failed");
         }
 
@@ -6517,17 +6519,11 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
 {
     const int nHeight = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;
 
-    // GooseCoin parent proofs count from their activation height, for RandomX blocks only.
-    // The proof is not covered by the block hash, so report a mutation: the same block
-    // with another proof may be valid, and its index entry must not be marked failed.
-    if (block.HasAuxPowFlag() && block.auxpow &&
-        block.auxpow->GetParentAlgo() == AuxPowAlgo::GOOSERX) {
-        if (nHeight < chainman.GetConsensus().nGooseAuxPowHeight) {
-            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "auxpow-goose-not-active", "GooseCoin merged mining not active at this height");
-        }
-        if (x25x::GetBlockAlgorithm(block.nVersion) != x25x::Algorithm::RANDOMX) {
-            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "auxpow-goose-algo", "GooseCoin proof on a block of another algorithm");
-        }
+    // From the merged-mining fork a proof must be of the algorithm the block declares.
+    // CheckBlock() enforces this as well, but skips it when the parent is not known yet.
+    if (block.HasAuxPowFlag() && block.auxpow && chainman.GetConsensus().IsAuxPowForkActive(nHeight) &&
+        !consensus::AuxPowAlgoMatchesBlock(block, *block.auxpow)) {
+        return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "auxpow-algo-mismatch", "AuxPoW proof of another algorithm than the block declares");
     }
 
     // Enforce BIP113 (Median Time Past).

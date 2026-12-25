@@ -336,6 +336,12 @@ public:
         return cb;
     }
 
+    /** Root of a tree whose FIRST leaf is `leaf`, given that leaf's merkle path. */
+    static uint256 FoldBranch(uint256 leaf, const std::vector<uint256>& branch) {
+        for (const uint256& sibling : branch) leaf = Hash(leaf, sibling);
+        return leaf;
+    }
+
     // Build an 80-byte Bitcoin-style LE header from its 6 fields.
     // Used by SHA256d, Scrypt, X11, and kHeavyHash handlers for parentHeaderRaw.
     static std::vector<uint8_t> BuildBitcoinHeader(uint32_t version,

@@ -50,6 +50,13 @@ bool CheckBlockProofOfWork(const CBlockHeader& header, unsigned int nBits,
 bool CheckAuxProofOfWork(const CBlockHeader& header, const CAuxPow& auxpow,
                           unsigned int nBits, const Consensus::Params& params);
 
+/** Is the proof of the algorithm the block's version declares (and pays the difficulty of)? */
+bool AuxPowAlgoMatchesBlock(const CBlockHeader& header, const CAuxPow& auxpow);
+
+/** CheckAuxProofOfWork() under the rules in force at `height` (see Params::nAuxPowForkHeight). */
+bool CheckAuxProofOfWorkAtHeight(const CBlockHeader& header, const CAuxPow& auxpow,
+                                 unsigned int nBits, int height, const Consensus::Params& params);
+
 /**
  * Get the proof-of-work hash for a block
  *

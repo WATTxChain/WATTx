@@ -2,6 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chain.h>
+#include <chainparams.h>
 #include <boost/test/unit_test.hpp>
 
 #include <crypto/x25x/x25x.h>
@@ -309,7 +311,7 @@ BOOST_AUTO_TEST_CASE(hash_raw_data_test)
  * An algorithm without a header-provable proof of work must be UNMINEABLE, not
  * silently verified with some other algorithm's hash.
  *
- * EQUIHASH and GHOSTRIDER used to fall through a switch into hash::SHA256D.
+ * EQUIHASH and X25X used to fall through a switch into hash::SHA256D.
  * EQUIHASH is enabled, so a block could declare it in nVersion and be accepted
  * on a plain double-SHA256 hash while paying EQUIHASH's difficulty -- a
  * completely separate retarget chain. An attacker mines with whichever of the
@@ -327,7 +329,7 @@ BOOST_AUTO_TEST_CASE(unprovable_algorithms_do_not_hash_as_sha256d)
     // Algorithm::INVALID is excluded deliberately: it is HashBlockHeader's
     // "detect the algorithm from the header" sentinel, not an algorithm.
     for (const auto algo : {x25x::Algorithm::EQUIHASH,
-                            x25x::Algorithm::GHOSTRIDER}) {
+                            x25x::Algorithm::X25X}) {
         const uint256 h = x25x::HashBlockHeader(header, algo);
         BOOST_CHECK_MESSAGE(h != sha256d,
             "algorithm " << static_cast<int>(algo) << " hashes as SHA256D -- "
@@ -370,7 +372,7 @@ BOOST_AUTO_TEST_CASE(solo_proof_of_work_is_declared_per_algorithm)
     // mining, where the parent block supplies the proof -- being enabled is not
     // the same as being solo-mineable, and conflating the two is the bug.
     BOOST_CHECK(!x25x::HasSoloProofOfWork(x25x::Algorithm::EQUIHASH));
-    BOOST_CHECK(!x25x::HasSoloProofOfWork(x25x::Algorithm::GHOSTRIDER));
+    BOOST_CHECK(!x25x::HasSoloProofOfWork(x25x::Algorithm::X25X));
     BOOST_CHECK(!x25x::HasSoloProofOfWork(x25x::Algorithm::INVALID));
 
     BOOST_CHECK(x25x::IsAlgorithmEnabled(x25x::Algorithm::EQUIHASH));
@@ -411,6 +413,56 @@ BOOST_AUTO_TEST_CASE(sha256d_work_cannot_satisfy_an_equihash_block)
     BOOST_CHECK_MESSAGE(!x25x::CheckProofOfWork(header, header.nBits, params),
         "SHA256D work was accepted for a block declaring EQUIHASH -- an attacker "
         "can mine against whichever algorithm's difficulty is cheapest");
+}
+
+/**
+ * The X25X lane opens at the merged-mining fork. The difficulty of every algorithm
+ * must stay bit for bit what older versions compute until then: a node that disagrees
+ * about one past block rejects the whole chain.
+ */
+BOOST_AUTO_TEST_CASE(x25x_lane_opens_at_the_fork_without_touching_the_past)
+{
+    Consensus::Params before = Params().GetConsensus();
+    before.nAuxPowForkHeight = std::numeric_limits<int>::max();
+    Consensus::Params forked = before;
+    constexpr int FORK = 60;
+    forked.nAuxPowForkHeight = FORK;
+    forked.nX25XForkFirstBits = 0x1d040000;
+
+    std::vector<CBlockIndex> chain(100);
+    for (int h = 0; h < 100; ++h) {
+        chain[h].nHeight = h;
+        chain[h].pprev = h ? &chain[h - 1] : nullptr;
+        chain[h].nVersion = x25x::SetBlockAlgorithm(0x20010000, static_cast<x25x::Algorithm>(h % 8));
+        chain[h].nTime = 1'700'000'000 + h * 97 + (h % 5) * 31;
+        chain[h].nBits = 0x1d123456 - h;
+    }
+    for (int next = 1; next < 100; ++next) {
+        const CBlockIndex* tip = &chain[next - 1];
+        for (const auto algo : x25x::GetEnabledAlgorithms()) {
+            const auto was = x25x::GetNextWorkRequiredForAlgorithm(tip, algo, before);
+            const auto is = x25x::GetNextWorkRequiredForAlgorithm(tip, algo, forked);
+            if (next < FORK) BOOST_CHECK_EQUAL(was, is);
+        }
+        // Blocks that carried the id before the fork (heights 6, 14, ... 54) set nothing.
+        const auto x = x25x::GetNextWorkRequiredForAlgorithm(tip, x25x::Algorithm::X25X, forked);
+        if (next < FORK) {
+            BOOST_CHECK_EQUAL(x, x25x::GetNextWorkRequiredForAlgorithm(tip, x25x::Algorithm::X25X, before));
+        } else if (next <= 62) { // 62 is the first X25X block of the lane
+            BOOST_CHECK_EQUAL(x, forked.nX25XForkFirstBits);
+        } else if (next <= 70) { // one block is not enough to retarget from
+            BOOST_CHECK_EQUAL(x, chain[62].nBits);
+        } else {
+            BOOST_CHECK(x != chain[70].nBits);
+        }
+    }
+    // With eight lanes each gets a longer spacing, so the total stays the same.
+    const auto seven = x25x::GetNextWorkRequiredForAlgorithm(&chain[99], x25x::Algorithm::RANDOMX, before);
+    const auto eight = x25x::GetNextWorkRequiredForAlgorithm(&chain[99], x25x::Algorithm::RANDOMX, forked);
+    BOOST_CHECK(arith_uint256().SetCompact(eight) < arith_uint256().SetCompact(seven));
+    // Never a solo block, and not in the list that past spacing was computed from.
+    BOOST_CHECK(!x25x::IsAlgorithmEnabled(x25x::Algorithm::X25X));
+    BOOST_CHECK_EQUAL(x25x::GetEnabledAlgorithms().size(), 7U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

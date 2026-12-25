@@ -403,9 +403,21 @@ struct Params {
     /** Height at which AuxPoW (merged mining with Monero) becomes active */
     int nAuxPowActivationHeight{210000}; // Activate merged mining at block 210,000
 
-    /** Height from which GooseCoin (RandomX) parent proofs are accepted. Nodes without
-     *  this rule reject such blocks, so setting it on a live network is a hard fork. */
-    int nGooseAuxPowHeight{std::numeric_limits<int>::max()};
+    /**
+     * Merged-mining hard fork. From this height:
+     *  - GooseCoin (RandomX) and HelpTheHomeless (X25X) parent proofs are accepted;
+     *  - X25X has its own difficulty lane (algorithm id 6, reserved until now);
+     *  - a merged block's proof must be of the algorithm the block declares.
+     * Before it, every rule is as in v0.1.7.7: older nodes reject blocks that use the
+     * new ones, so the height must leave time for everyone to upgrade.
+     */
+    int nAuxPowForkHeight{std::numeric_limits<int>::max()};
+    bool IsAuxPowForkActive(int height) const { return height >= nAuxPowForkHeight; }
+
+    /** Target of the first X25X block; there is no earlier one to retarget from.
+     *  About 2^30 hashes. Too hard corrects itself quickly (up to 12% a block when
+     *  blocks are slow); too easy would not (1.4% a block). */
+    uint32_t nX25XForkFirstBits{0x1d040000};
 
     /** GooseCoin network whose proofs count (its name is part of the RandomX key) */
     std::string strGooseNetId{"goosecoin-main"};

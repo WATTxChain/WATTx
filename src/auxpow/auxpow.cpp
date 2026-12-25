@@ -14,6 +14,7 @@
 
 #include <crypto/common.h>
 #include <crypto/sha3.h>
+#include <crypto/x25xhth/x25xhth.h>
 #include <cstring>
 #include <mutex>
 
@@ -444,6 +445,36 @@ bool CAuxPow::Check(const uint256& hashAuxBlock, int expectedChainId) const {
         return true;
     }
 
+    // HelpTheHomeless (X25X): parentHeaderRaw is the 80-byte header and then the raw
+    // coinbase, whose Dash-style payload does not fit WATTx's own transaction format.
+    if (GetParentAlgo() == AuxPowAlgo::X25X) {
+        // Longer than an inner merkle node (64 bytes), which must not pass for a transaction.
+        if (parentHeaderRaw.size() <= auxpow::X25X_HEADER_SIZE + 64) {
+            LogPrintf("AuxPoW(x25x): proof too short (%u bytes)\n", (unsigned)parentHeaderRaw.size());
+            return false;
+        }
+        const uint8_t* header = parentHeaderRaw.data();
+        const Span<const uint8_t> coinbase = Span{parentHeaderRaw}.subspan(auxpow::X25X_HEADER_SIZE);
+        const std::vector<uint8_t> tag = auxpow::BuildMergeMiningTag(auxpow::CalcAuxChainMerkleRoot(hashAuxBlock, nChainId), 0);
+        if (std::search(coinbase.begin(), coinbase.end(), tag.begin(), tag.end()) == coinbase.end()) {
+            LogPrintf("AuxPoW(x25x): coinbase does not commit to aux block\n");
+            return false;
+        }
+        // The coinbase must be the first transaction of the block that was mined.
+        uint256 root = Hash(coinbase);
+        for (const uint256& sibling : coinbaseBranch.vHash) root = Hash(root, sibling);
+        if (coinbaseBranch.nIndex != 0 || std::memcmp(root.begin(), header + 36, 32) != 0 || parentBlock.merkle_root != root) {
+            LogPrintf("AuxPoW(x25x): coinbase is not in the mined header\n");
+            return false;
+        }
+        // The time-window rule reads parentBlock.timestamp; tie it to the mined header.
+        if (parentBlock.timestamp != ReadLE32(header + 68)) {
+            LogPrintf("AuxPoW(x25x): timestamp differs from the mined header\n");
+            return false;
+        }
+        return true;
+    }
+
     // SECURITY: bind the proof-of-work to the commitment for the 80-byte-header
     // parent chains (sha256d/scrypt/x11). GetParentBlockPoWHash() hashes the raw
     // 80-byte header, so its merkle-root field (bytes 36..68) MUST equal the
@@ -586,6 +617,12 @@ uint256 CAuxPow::GetParentBlockPoWHash() const {
     // Before the empty-raw fallback below: a GooseCoin proof without its header
     // must fail, not be hashed as a Monero blob.
     if (GetParentAlgo() == AuxPowAlgo::GOOSERX) return auxpow::GoosePoWHash(parentHeaderRaw);
+    if (GetParentAlgo() == AuxPowAlgo::X25X) {
+        if (parentHeaderRaw.size() < auxpow::X25X_HEADER_SIZE) return MaxHash();
+        uint256 hash;
+        HthX25XHash(parentHeaderRaw.data(), auxpow::X25X_HEADER_SIZE, hash.begin());
+        return hash;
+    }
 
     // If no raw bytes or algo is RANDOMX, fall back to Monero blob via parentBlock
     if (parentHeaderRaw.empty() || parentAlgoId == static_cast<uint8_t>(AuxPowAlgo::RANDOMX)) {

@@ -27,7 +27,8 @@ enum class ParentChainAlgo {
     EQUIHASH,    // Zcash, Horizen
     X11,         // Dash
     KHEAVYHASH,  // Kaspa
-    GOOSERX,     // GooseCoin (RandomX, own header and key). Last: ports follow this order.
+    GOOSERX,     // GooseCoin (RandomX, own header and key). New ones go last: ports follow this order.
+    X25X,        // HelpTheHomeless
 };
 
 /**
@@ -81,6 +82,9 @@ struct ParentCoinbaseData {
 
     // Raw non-coinbase transactions for full block submission (Bitcoin-style chains)
     std::vector<std::vector<uint8_t>> raw_transactions;
+    // Merkle path of a coinbase that is mined together with raw_transactions (X25X).
+    // Empty: the coinbase is the block's only transaction and its id is the root.
+    std::vector<uint256> txid_branch;
 
     // Snapshot of the parent block header taken at template time (Bitcoin-style
     // chains). BuildHashingBlob (the header the miner grinds) and CreateAuxPow

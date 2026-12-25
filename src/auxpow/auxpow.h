@@ -173,6 +173,7 @@ std::vector<uint8_t> BuildMergeMiningTag(const uint256& merkleRoot, uint8_t dept
  * commitment (CalcAuxChainMerkleRoot) directly inside the RandomX input.
  */
 static constexpr size_t GOOSE_HEADER_SIZE = 194;
+static constexpr size_t X25X_HEADER_SIZE = 80;
 static constexpr size_t GOOSE_HEIGHT_OFFSET = 2;
 static constexpr size_t GOOSE_TIME_OFFSET = 42;
 static constexpr size_t GOOSE_TARGET_OFFSET = 50;

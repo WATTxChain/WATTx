@@ -417,7 +417,6 @@ MultiMergedStratumServer::Dashboard MultiMergedStratumServer::GetDashboard() con
             for (const auto& [id, c] : m_clients) {
                 if (!c || c->algo != algo) continue;
                 as.miners_connected++;
-                for (const auto& [ch, cnt] : c->shares_accepted) (void)ch, as.shares_accepted += cnt;
                 as.shares_rejected += c->shares_rejected;
                 for (const auto& [ch, cnt] : c->blocks_found) (void)ch, as.parent_blocks_found += cnt;
             }

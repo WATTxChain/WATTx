@@ -145,7 +145,6 @@ public:
         std::string height_str = ParseJsonString(response, "height");
         std::string target_str = ParseJsonString(response, "target");
         std::string curtime_str = ParseJsonString(response, "curtime");
-        std::string coinbasetxn = ParseJsonString(response, "coinbasetxn");
 
         if (prevhash.empty()) {
             LogPrintf("BitcoinChain: Invalid block template response\n");
@@ -156,7 +155,10 @@ public:
 
         // Parse coinbase transaction
         // Bitcoin's getblocktemplate returns coinbasetxn as hex
-        std::string coinbase_hex = ParseJsonString(coinbasetxn.empty() ? response : coinbasetxn, "data");
+        // Look only behind its key: "data" is also what each mempool transaction is called.
+        const size_t coinbasetxn_pos = response.find("\"coinbasetxn\"");
+        std::string coinbase_hex = coinbasetxn_pos == std::string::npos
+            ? "" : ParseJsonString(response.substr(coinbasetxn_pos), "data");
         if (coinbase_hex.empty()) {
             // Try alternative field names
             coinbase_hex = ParseJsonString(response, "coinbase");

@@ -11,6 +11,7 @@
 #include <stratum/parent_chain_x11.h>
 #include <stratum/parent_chain_kaspa.h>
 #include <stratum/parent_chain_goose.h>
+#include <stratum/parent_chain_x25x.h>
 
 namespace merged_stratum {
 
@@ -20,7 +21,7 @@ std::unique_ptr<IParentChainHandler> ParentChainFactory::Create(const ParentChai
             return std::make_unique<BitcoinChainHandler>(config);
 
         case ParentChainAlgo::SCRYPT:
-            if (config.name == "dogecoin" || config.name == "doge") {
+            if (config.name == "dogecoin" || config.name == "doge" || config.name == "flopcoin" || config.name == "flop") {
                 return std::make_unique<DogecoinChainHandler>(config);
             }
             return std::make_unique<LitecoinChainHandler>(config);
@@ -55,6 +56,9 @@ std::unique_ptr<IParentChainHandler> ParentChainFactory::Create(const ParentChai
         case ParentChainAlgo::GOOSERX:
             return std::make_unique<GooseChainHandler>(config);
 
+        case ParentChainAlgo::X25X:
+            return std::make_unique<X25XChainHandler>(config);
+
         default:
             return nullptr;
     }
@@ -70,6 +74,7 @@ std::vector<ParentChainAlgo> ParentChainFactory::GetSupportedAlgos() {
         ParentChainAlgo::X11,
         ParentChainAlgo::KHEAVYHASH,
         ParentChainAlgo::GOOSERX,
+        ParentChainAlgo::X25X,
     };
 }
 
@@ -83,6 +88,7 @@ std::string ParentChainFactory::AlgoToString(ParentChainAlgo algo) {
         case ParentChainAlgo::X11:        return "x11";
         case ParentChainAlgo::KHEAVYHASH: return "kheavyhash";
         case ParentChainAlgo::GOOSERX:    return "gooserx";
+        case ParentChainAlgo::X25X:       return "x25x";
         default:                          return "unknown";
     }
 }
@@ -106,6 +112,8 @@ ParentChainAlgo ParentChainFactory::StringToAlgo(const std::string& name) {
         return ParentChainAlgo::KHEAVYHASH;
     } else if (name == "gooserx" || name == "goosecoin") {
         return ParentChainAlgo::GOOSERX;
+    } else if (name == "x25x" || name == "helpthehomeless" || name == "hth") {
+        return ParentChainAlgo::X25X;
     }
     return ParentChainAlgo::SHA256D;  // Default
 }

@@ -295,6 +295,7 @@ public:
         // The timestamp mask alone slows blocks from ~10s to ~160s, then the 4x multiplier
         // converges toward the 120s target within a few blocks.
         consensus.nPoSDifficultyFixHeight = 2000; // 16s stake mask + 4x convergence, with the other difficulty fixes
+        consensus.nAuxPowForkHeight = 150000; // GooseCoin + X25X merged mining, and proofs tied to their algorithm
         consensus.FixedRBTPosLimit = uint256{"0000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
 
         // WATTx Trust Tier parameters (to be added to consensus struct)
@@ -950,7 +951,8 @@ public:
         consensus.nX25XActivationHeight = 1; // X25X active from block 1 (genesis uses SHA256d)
 
         // GooseCoin parent proofs, against GooseCoin's own rehearsal network
-        consensus.nGooseAuxPowHeight = 1;
+        consensus.nAuxPowForkHeight = 1;
+        consensus.nX25XForkFirstBits = 0x207fffff;
         consensus.strGooseNetId = "goosecoin-main-rehearsal";
 
         // Privacy - Activate at block 1 for regtest (immediate testing)

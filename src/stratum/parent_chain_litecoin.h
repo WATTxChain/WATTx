@@ -112,6 +112,11 @@ public:
     explicit DogecoinChainHandler(const ParentChainConfig& config)
         : LitecoinChainHandler(config) {}
 
+protected:
+    // No segwit and no mweb in this family (Dogecoin, Flopcoin).
+    std::string GetGbtRules() const override { return "[]"; }
+
+public:
     uint256 DifficultyToTarget(uint64_t difficulty) override {
         // Dogecoin uses same Scrypt parameters but different genesis
         if (difficulty == 0) difficulty = 1;

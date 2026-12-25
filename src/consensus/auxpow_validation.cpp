@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <consensus/auxpow_validation.h>
+#include <crypto/x25x/x25x.h>
 #include <arith_uint256.h>
 #include <auxpow/auxpow.h>
 #include <hash.h>
@@ -100,6 +101,47 @@ bool CheckAuxProofOfWork(const CBlockHeader& header, const CAuxPow& auxpow,
     LogPrintf("AuxPoW Validation: Proof valid for block %s\n",
               hashAuxBlock.GetHex().substr(0, 16));
     return true;
+}
+
+bool AuxPowAlgoMatchesBlock(const CBlockHeader& header, const CAuxPow& auxpow)
+{
+    using x25x::Algorithm;
+    const Algorithm algo = x25x::GetBlockAlgorithm(header.nVersion);
+    // GetBlockAlgorithm() reads unknown ids as SHA256D; a merged block must name its own.
+    if (static_cast<uint8_t>(algo) != ((header.nVersion >> 8) & 0xFF)) return false;
+    switch (auxpow.GetParentAlgo()) {
+        case AuxPowAlgo::RANDOMX:
+        case AuxPowAlgo::GOOSERX:    return algo == Algorithm::RANDOMX;
+        case AuxPowAlgo::SHA256D:    return algo == Algorithm::SHA256D;
+        case AuxPowAlgo::SCRYPT:     return algo == Algorithm::SCRYPT;
+        case AuxPowAlgo::ETHASH:     return algo == Algorithm::ETHASH;
+        case AuxPowAlgo::EQUIHASH:   return algo == Algorithm::EQUIHASH;
+        case AuxPowAlgo::X11:        return algo == Algorithm::X11;
+        case AuxPowAlgo::KHEAVYHASH: return algo == Algorithm::KHEAVYHASH;
+        case AuxPowAlgo::X25X:       return algo == Algorithm::X25X;
+    }
+    return false; // unknown proof type
+}
+
+bool CheckAuxProofOfWorkAtHeight(const CBlockHeader& header, const CAuxPow& auxpow,
+                                 unsigned int nBits, int height, const Consensus::Params& params)
+{
+    if (params.IsAuxPowForkActive(height)) {
+        if (!AuxPowAlgoMatchesBlock(header, auxpow)) {
+            LogPrintf("AuxPoW Validation: proof type %d does not match block version 0x%08x\n",
+                      auxpow.parentAlgoId, header.nVersion);
+            return false;
+        }
+        return CheckAuxProofOfWork(header, auxpow, nBits, params);
+    }
+    // Before the fork a node must judge every block exactly as older versions do, and to
+    // them the new proof types are unknown ids. Hand the proof over as one.
+    if (auxpow.GetParentAlgo() == AuxPowAlgo::GOOSERX || auxpow.GetParentAlgo() == AuxPowAlgo::X25X) {
+        CAuxPow unknown = auxpow;
+        unknown.parentAlgoId = 0xff;
+        return CheckAuxProofOfWork(header, unknown, nBits, params);
+    }
+    return CheckAuxProofOfWork(header, auxpow, nBits, params);
 }
 
 bool CheckBlockProofOfWork(const CBlockHeader& header, unsigned int nBits,
