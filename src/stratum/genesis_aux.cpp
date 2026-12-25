@@ -29,6 +29,12 @@
 
 namespace genesis_aux {
 
+#ifdef WIN32
+static void CloseFd(int fd) { closesocket(fd); }
+#else
+static void CloseFd(int fd) { close(fd); }
+#endif
+
 static constexpr int POLL_SECONDS = 10;
 static constexpr int64_t WORK_MAX_AGE_SECONDS = 60;   // older work is not committed to
 static constexpr size_t MAX_QUEUE = 256;
@@ -238,7 +244,11 @@ bool Client::HttpRequest(const std::string& method, const std::string& path, con
     status = 0;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
+#ifdef WIN32
+    DWORD tv = HTTP_TIMEOUT_SECONDS * 1000;   // milliseconds there, not a timeval
+#else
     struct timeval tv{HTTP_TIMEOUT_SECONDS, 0};
+#endif
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
 
@@ -247,7 +257,7 @@ bool Client::HttpRequest(const std::string& method, const std::string& path, con
     addr.sin_port = htons(m_port);
     inet_pton(AF_INET, m_host.c_str(), &addr.sin_addr);
     if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-        close(fd);
+        CloseFd(fd);
         return false;
     }
 
@@ -262,7 +272,7 @@ bool Client::HttpRequest(const std::string& method, const std::string& path, con
     size_t sent = 0;
     while (sent < req.size()) {
         ssize_t n = send(fd, req.data() + sent, req.size() - sent, 0);
-        if (n <= 0) { close(fd); return false; }
+        if (n <= 0) { CloseFd(fd); return false; }
         sent += static_cast<size_t>(n);
     }
 
@@ -272,9 +282,9 @@ bool Client::HttpRequest(const std::string& method, const std::string& path, con
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n <= 0) break;
         raw.append(buf, static_cast<size_t>(n));
-        if (raw.size() > MAX_RESPONSE_BYTES) { close(fd); return false; }
+        if (raw.size() > MAX_RESPONSE_BYTES) { CloseFd(fd); return false; }
     }
-    close(fd);
+    CloseFd(fd);
 
     auto sp = raw.find(' ');
     auto hdr_end = raw.find("\r\n\r\n");
