@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <stratum/parent_chain_base.h>
 #include <stratum/goose_payouts.h>
 #include <auxpow/auxpow.h>
 #include <auxpow/ethash_seal.h>
@@ -1624,6 +1625,22 @@ BOOST_AUTO_TEST_CASE(auxpow_fork_heights_of_the_networks)
     BOOST_CHECK_EQUAL(main->GetConsensus().strGooseNetId, "goosecoin-main");
     const auto test = CreateChainParams(ArgsManager{}, ChainType::TESTNET);
     BOOST_CHECK_EQUAL(test->GetConsensus().nAuxPowForkHeight, std::numeric_limits<int>::max());
+}
+
+// A coinbase-only parent block may not claim the fees of the transactions it leaves out.
+BOOST_AUTO_TEST_CASE(coinbase_only_block_drops_template_fees)
+{
+    using Base = merged_stratum::ParentChainHandlerBase;
+    BOOST_CHECK_EQUAL(Base::TemplateFees(
+        R"({"result":{"coinbasevalue":50000000452000,"transactions":[{"data":"00","fee":226000},{"data":"01","fee":226000}]},"error":null})"), 452000U);
+    BOOST_CHECK_EQUAL(Base::TemplateFees(R"({"result":{"transactions":[]},"error":null})"), 0U);
+    BOOST_CHECK_EQUAL(Base::TemplateFees("not json"), 0U);
+
+    std::vector<uint8_t> tx{0xAA, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0xBB}; // amount 256 at offset 1
+    BOOST_CHECK(!Base::LowerAmount(tx, 1, 257));
+    BOOST_CHECK(Base::LowerAmount(tx, 1, 1));
+    BOOST_CHECK((tx == std::vector<uint8_t>{0xAA, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0xBB}));
+    BOOST_CHECK(!Base::LowerAmount(tx, 3, 1)); // runs past the end
 }
 
 BOOST_AUTO_TEST_SUITE_END()

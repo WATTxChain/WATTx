@@ -409,6 +409,8 @@ MultiMergedStratumServer::Dashboard MultiMergedStratumServer::GetDashboard() con
             }
             auto sit = m_total_shares.find(pri->second);
             if (sit != m_total_shares.end()) as.shares_accepted = sit->second.load();
+            auto found = m_blocks_found.find(pri->second);
+            if (found != m_blocks_found.end()) as.parent_blocks_found = found->second.load();
         }
 
         // Count miners on this algo and accumulate per-client stats
@@ -418,7 +420,6 @@ MultiMergedStratumServer::Dashboard MultiMergedStratumServer::GetDashboard() con
                 if (!c || c->algo != algo) continue;
                 as.miners_connected++;
                 as.shares_rejected += c->shares_rejected;
-                for (const auto& [ch, cnt] : c->blocks_found) (void)ch, as.parent_blocks_found += cnt;
             }
         }
 
@@ -2403,6 +2404,10 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
             bool ok = handler->SubmitBlock(submit_blob);
             LogPrintf("MultiMergedStratum: Client %d found %s parent block! %s\n",
                       client_id, chain_name, ok ? "submitted OK" : "submission failed");
+            if (ok) {
+                auto found = m_blocks_found.find(chain_name);
+                if (found != m_blocks_found.end()) found->second++;
+            }
             m_total_shares[chain_name + "_blocks"]++;
         } else {
             LogPrintf("MultiMergedStratum: Client %d found %s parent block! (could not build blob)\n",

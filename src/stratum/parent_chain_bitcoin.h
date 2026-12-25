@@ -183,6 +183,10 @@ public:
             }
             std::string cbv_str = ParseJsonString(response, "coinbasevalue");
             uint64_t cbvalue = cbv_str.empty() ? 0 : std::stoull(cbv_str);
+            // coinbasevalue includes the fees of the template's transactions, but this
+            // block carries none of them: claiming their fees makes it invalid.
+            const uint64_t fees = TemplateFees(response);
+            cbvalue = fees < cbvalue ? cbvalue - fees : 0;
             uint64_t h = height_str.empty() ? 0 : std::stoull(height_str);
 
             if (!m_payout_spk.empty() && m_payout_spk.size() < 0xFD && cbvalue > 0 && h > 0) {
@@ -456,9 +460,11 @@ public:
 
     bool SubmitBlock(const std::string& block_blob) override {
         std::string response = JsonRpcCall("submitblock", "[\"" + block_blob + "\"]");
-        // Bitcoin returns null on success
-        return response.find("\"result\":null") != std::string::npos ||
-               response.find("\"result\": null") != std::string::npos;
+        // Accepted = null result AND null error; an RPC error also has a null result.
+        UniValue v;
+        const bool ok = v.read(response) && v.isObject() && v["result"].isNull() && v["error"].isNull();
+        if (!ok) LogPrintf("BitcoinChain: block refused: %s\n", response.substr(0, 300));
+        return ok;
     }
 
     CAuxPow CreateAuxPow(

@@ -268,6 +268,14 @@ public:
         size_t script_end = pos + 1 + script_len;
         if (tx.size() < script_end + 4) return;
 
+        // The daemon put the template's fees in the first output, but this block
+        // carries no other transactions. After the script: sequence, output count.
+        const uint64_t fees = TemplateFees(response);
+        if (fees > 0 && !LowerAmount(tx, script_end + 4 + 1, fees)) {
+            LogPrintf("EquihashChain: cannot take %d in fees off the coinbase\n", fees);
+            return;
+        }
+
         tx[pos] = script_len + INSERT;
         tx.insert(tx.begin() + script_end, INSERT, 0x00);
 

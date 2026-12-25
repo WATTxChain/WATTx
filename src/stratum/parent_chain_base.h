@@ -9,6 +9,7 @@
 #include <hash.h>
 #include <logging.h>
 #include <util/strencodings.h>
+#include <univalue.h>
 
 #include <cstring>
 #ifdef WIN32
@@ -334,6 +335,31 @@ public:
         cb.vout.push_back(out);
 
         return cb;
+    }
+
+    // Fees of all transactions in a getblocktemplate reply. Handlers that submit a
+    // block holding only the coinbase must not pay these out.
+    static uint64_t TemplateFees(const std::string& reply) {
+        UniValue v;
+        if (!v.read(reply) || !v.isObject()) return 0;
+        const UniValue& t = v["result"].isObject() ? v["result"] : v;
+        if (!t["transactions"].isArray()) return 0;
+        uint64_t total = 0;
+        for (const UniValue& tx : t["transactions"].getValues()) {
+            if (tx["fee"].isNum()) total += std::max<int64_t>(0, tx["fee"].getInt<int64_t>());
+        }
+        return total;
+    }
+
+    // Lower the 8-byte little-endian amount at `pos`; false if it is smaller than `amount`.
+    static bool LowerAmount(std::vector<uint8_t>& tx, size_t pos, uint64_t amount) {
+        if (pos + 8 > tx.size()) return false;
+        uint64_t v = 0;
+        for (int i = 0; i < 8; i++) v |= uint64_t(tx[pos + i]) << (8 * i);
+        if (v < amount) return false;
+        v -= amount;
+        for (int i = 0; i < 8; i++) tx[pos + i] = (v >> (8 * i)) & 0xFF;
+        return true;
     }
 
     /** Root of a tree whose FIRST leaf is `leaf`, given that leaf's merkle path. */
