@@ -2,6 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <addresstype.h>
+#include <key_io.h>
 #include <stratum/merged_stratum.h>
 #include <anchor/evm_anchor.h>
 #include <arith_uint256.h>
@@ -696,7 +698,14 @@ void MergedStratumServer::CreateMergedJob() {
 
     // Get WATTx template first (needed for merge mining commitment)
     if (m_wattx_mining) {
-        job.wattx_template = m_wattx_mining->createNewBlock();
+        node::BlockCreateOptions tpl_opts; // the default script is anyone-can-spend
+        const CTxDestination pool = DecodeDestination(m_config.wattx_wallet_address);
+        if (!IsValidDestination(pool)) {
+            LogPrintf("MergedStratum: \"%s\" is not a WATTx address, no work sent\n", m_config.wattx_wallet_address);
+            return;
+        }
+        tpl_opts.coinbase_output_script = GetScriptForDestination(pool);
+        job.wattx_template = m_wattx_mining->createNewBlock(tpl_opts);
         if (job.wattx_template) {
             auto header = job.wattx_template->getBlockHeader();
             // Get height from tip + 1 (new block being mined)

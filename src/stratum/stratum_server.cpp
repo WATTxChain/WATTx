@@ -2,6 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <addresstype.h>
+#include <key_io.h>
 #include <stratum/stratum_server.h>
 
 #include <arith_uint256.h>
@@ -564,7 +566,14 @@ void StratumServer::CreateNewJob() {
 
     try {
         // Get block template
-        auto block_template = m_mining->createNewBlock();
+        node::BlockCreateOptions tpl_opts; // the default script is anyone-can-spend
+        const CTxDestination pool = DecodeDestination(m_config.default_wallet);
+        if (!IsValidDestination(pool)) {
+            LogPrintf("Stratum: \"%s\" is not a WATTx address, no work sent\n", m_config.default_wallet);
+            return;
+        }
+        tpl_opts.coinbase_output_script = GetScriptForDestination(pool);
+        auto block_template = m_mining->createNewBlock(tpl_opts);
         if (!block_template) {
             LogPrintf("Stratum: Failed to create block template\n");
             return;

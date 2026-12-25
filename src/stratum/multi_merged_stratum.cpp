@@ -136,6 +136,10 @@ bool MultiMergedStratumServer::Start(const MultiMergedConfig& config, interfaces
         LogPrintf("MultiMergedStratum: Already running\n");
         return false;
     }
+    if (!IsValidDestination(DecodeDestination(config.wattx_wallet_address))) {
+        LogPrintf("MultiMergedStratum: not starting: \"%s\" is not a WATTx address\n", config.wattx_wallet_address);
+        return false;
+    }
 
     m_config = config;
     m_wattx_mining = wattxMining;
@@ -1835,6 +1839,9 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
             // that differ between algorithms.
             node::BlockCreateOptions tpl_opts;
             tpl_opts.pow_algo = AlgoToX25XId(job.algo);
+            // The default script is anyone-can-spend. It is what gets paid while no
+            // miner has a counted share, so it must be the pool's own address.
+            tpl_opts.coinbase_output_script = GetScriptForDestination(DecodeDestination(m_config.wattx_wallet_address));
             job.wattx_template = m_wattx_mining->createNewBlock(tpl_opts);
             if (job.wattx_template) {
                 auto header = job.wattx_template->getBlockHeader();
