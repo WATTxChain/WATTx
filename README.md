@@ -53,7 +53,7 @@ Mine using any of 7 supported algorithms:
 - **Shielded Commitments** - Merkle tree commitments on WATTx EVM
 - **Stealth Addresses** - One-time addresses for unlinkable transactions
 - **P2P Encrypted Messaging** - End-to-end encrypted chat between wallet instances
-- **FCMP Privacy Transactions** - Full-chain membership proofs (activates block 210,000)
+- **FCMP Privacy Transactions** - Full-chain membership proofs (off on mainnet until a later release)
 
 ### Smart Contracts
 - Full EVM compatibility (Solidity)
@@ -80,7 +80,7 @@ Mine using any of 7 supported algorithms:
 | Stake Maturity Floor | 10 blocks | 10 blocks | 2 blocks |
 | X25X Activation | Block 210,000 | Block 1,000 | Block 1 |
 | RandomX Activation | Block 210,000 | Block 1,000 | Block 1 |
-| FCMP Activation | Block 210,000 | Block 1,000 | Block 1 |
+| FCMP Activation | Not set yet | Block 1,000 | Block 1 |
 | P2P Port | 18888 | 13888 | 18444 |
 | RPC Port | 18889 | 13889 | 18443 |
 

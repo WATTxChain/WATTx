@@ -952,6 +952,19 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         return false; // state filled in by CheckTxInputs
     }
 
+    // Before activation the shielded pool is not tracked and its script is
+    // anyone-can-spend, so coins sent there would be lost. Policy only: do not
+    // relay or mine such transactions, but do not punish peers for them.
+    const int next_height = m_active_chainstate.m_chain.Height() + 1;
+    if (!privacy::IsFcmpActive(next_height, chainparams.GetConsensus())) {
+        if (privacy::CreatesPool(tx) || privacy::SpendsPool(tx, m_view)) {
+            return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "fcmp-not-active");
+        }
+        if (!privacy::IsPrivacyActive(next_height, chainparams.GetConsensus()) && privacy::HasPrivacyData(tx)) {
+            return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "privacy-not-active");
+        }
+    }
+
     // WATTx FCMP: Validate FCMP inputs with full context (key images, proofs)
     if (privacy::IsFcmpStateAvailable() && privacy::GetFcmpState().IsInitialized()) {
         int nSpendHeight = m_active_chainstate.m_chain.Height() + 1;

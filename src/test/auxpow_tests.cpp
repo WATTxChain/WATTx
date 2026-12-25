@@ -1623,6 +1623,12 @@ BOOST_AUTO_TEST_CASE(auxpow_fork_heights_of_the_networks)
     const auto main = CreateChainParams(ArgsManager{}, ChainType::MAIN);
     BOOST_CHECK_EQUAL(main->GetConsensus().nAuxPowForkHeight, 150000);
     BOOST_CHECK_EQUAL(main->GetConsensus().strGooseNetId, "goosecoin-main");
+    // Shielded transactions stay off until blocks verify their proofs.
+    for (const int height : {210000, 210100, 10000000}) {
+        BOOST_CHECK(!main->GetConsensus().IsFcmpActive(height));
+        BOOST_CHECK(!main->GetConsensus().IsFcmpCoinbaseActive(height));
+        BOOST_CHECK(!main->GetConsensus().IsPrivacyActive(height));
+    }
     const auto test = CreateChainParams(ArgsManager{}, ChainType::TESTNET);
     BOOST_CHECK_EQUAL(test->GetConsensus().nAuxPowForkHeight, std::numeric_limits<int>::max());
 }

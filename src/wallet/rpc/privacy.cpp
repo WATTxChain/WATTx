@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chainparams.h>
 #include <rpc/server.h>
 #include <rpc/server_util.h>
 #include <rpc/util.h>
@@ -405,6 +406,15 @@ static RPCHelpMan listfcmpoutputs()
     };
 }
 
+// Shielding before activation would lose the coins, so refuse it here with a clear reason.
+static void EnsureFcmpActive(const CWallet& wallet)
+{
+    const int next_height = wallet.chain().getHeight().value_or(0) + 1;
+    if (!Params().GetConsensus().IsFcmpActive(next_height)) {
+        throw JSONRPCError(RPC_MISC_ERROR, "Shielded transactions are not active on this network yet");
+    }
+}
+
 static RPCHelpMan sendfcmp()
 {
     return RPCHelpMan{"sendfcmp",
@@ -434,6 +444,7 @@ static RPCHelpMan sendfcmp()
         {
             const std::shared_ptr<const CWallet> pwallet = GetWalletForJSONRPCRequest(request);
             if (!pwallet) return UniValue::VNULL;
+            EnsureFcmpActive(*pwallet);
 
             // Parse stealth address
             std::string addrStr = request.params[0].get_str();
@@ -610,6 +621,7 @@ static RPCHelpMan shieldfcmp()
         {
             const std::shared_ptr<const CWallet> pwallet = GetWalletForJSONRPCRequest(request);
             if (!pwallet) return UniValue::VNULL;
+            EnsureFcmpActive(*pwallet);
 
             // Parse amount
             CAmount amount = AmountFromValue(request.params[0]);

@@ -283,8 +283,11 @@ public:
         consensus.nX25XActivationHeight = 2000; // per-algorithm difficulty; see nPowRetargetHeight
 
         // FCMP Privacy Transaction Activation
-        consensus.nFcmpActivationHeight = 210000; // Activate FCMP at block 210,000
-        consensus.nFcmpCoinbaseActivationHeight = 210100; // Private block rewards shortly after FCMP activation
+        // Off until a later release sets heights: blocks do not verify the proofs yet
+        // (only the mempool does), so a miner could forge shielded coins.
+        consensus.nPrivacyActivationHeight = std::numeric_limits<int>::max();
+        consensus.nFcmpActivationHeight = std::numeric_limits<int>::max();
+        consensus.nFcmpCoinbaseActivationHeight = std::numeric_limits<int>::max();
         consensus.nFcmpMaturity = 10; // FCMP outputs spendable after 10 blocks
         consensus.nFcmpCoinbaseMaturity = 100; // FCMP coinbase outputs need 100 blocks
 

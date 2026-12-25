@@ -8,9 +8,16 @@
 
 #include <randomx.h>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define close closesocket
+#define MSG_NOSIGNAL 0
+#else
 #include <netdb.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -195,6 +202,10 @@ static int Connect(const std::string& host, const std::string& port)
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+#endif
     std::string light_flag = argc > 5 ? argv[5] : "";
     if (argc < 4 || (!light_flag.empty() && light_flag != "--light")) {
         fprintf(stderr, "usage: goose_miner HOST PORT GOOSE_ADDRESS+WATTX_ADDRESS[.WORKER] [THREADS] [--light]\n"

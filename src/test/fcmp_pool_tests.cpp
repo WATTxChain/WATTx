@@ -15,13 +15,17 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <chainparams.h>
 #include <coins.h>
+#include <consensus/validation.h>
+#include <key.h>
 #include <primitives/transaction.h>
 #include <privacy/confidential.h>
 #include <privacy/fcmp_consensus.h>
 #include <privacy/privacy.h>
 #include <script/script.h>
 #include <test/util/setup_common.h>
+#include <validation.h>
 
 #include <vector>
 
@@ -429,6 +433,34 @@ BOOST_AUTO_TEST_CASE(fcmp_payload_does_not_bind_the_txid)
     // Different payloads, same txid; different witnesses, so different wtxid.
     BOOST_CHECK(a->GetHash() == b->GetHash());
     BOOST_CHECK(a->GetWitnessHash() != b->GetWitnessHash());
+}
+
+// Before activation the pool script is anyone-can-spend and untracked: coins sent
+// there would be lost, so the mempool must refuse them. Ordinary payments still work.
+BOOST_FIXTURE_TEST_CASE(mempool_refuses_the_pool_before_activation, TestChain100Setup)
+{
+    auto& params = const_cast<Consensus::Params&>(Params().GetConsensus());
+    const int saved_fcmp = params.nFcmpActivationHeight;
+    const int saved_privacy = params.nPrivacyActivationHeight;
+    params.nFcmpActivationHeight = std::numeric_limits<int>::max();
+    params.nPrivacyActivationHeight = std::numeric_limits<int>::max();
+
+    const auto submit = [&](const CScript& script) {
+        const auto tx = CreateValidMempoolTransaction(m_coinbase_txns[0], 0, 1, coinbaseKey, script,
+                                                      m_coinbase_txns[0]->vout[0].nValue - COIN, /*submit=*/false);
+        LOCK(cs_main);
+        return m_node.chainman->ProcessTransaction(MakeTransactionRef(tx), /*test_accept=*/true);
+    };
+    const auto refused = submit(GetShieldedPoolScript());
+    BOOST_CHECK(refused.m_result_type == MempoolAcceptResult::ResultType::INVALID);
+    BOOST_CHECK_EQUAL(refused.m_state.GetRejectReason(), "fcmp-not-active");
+    BOOST_CHECK(refused.m_state.GetResult() == TxValidationResult::TX_NOT_STANDARD);
+
+    const auto normal = submit(m_coinbase_txns[0]->vout[0].scriptPubKey);
+    BOOST_CHECK_MESSAGE(normal.m_result_type == MempoolAcceptResult::ResultType::VALID, normal.m_state.ToString());
+
+    params.nFcmpActivationHeight = saved_fcmp;
+    params.nPrivacyActivationHeight = saved_privacy;
 }
 
 BOOST_AUTO_TEST_SUITE_END()

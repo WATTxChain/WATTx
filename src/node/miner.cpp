@@ -387,7 +387,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(bool fProofOfStak
         // relies on the note entering the curve tree to be spendable again. While
         // the FCMP spend path is unfinished that note can never be spent, so
         // mining one would DESTROY the block reward -- silently, for every miner,
-        // starting at nFcmpCoinbaseActivationHeight (210,100 on mainnet) whether
+        // starting at nFcmpCoinbaseActivationHeight (not set on mainnet yet) whether
         // or not anyone had opted in.
         //
         // A runtime flag would be unsafe in validation (two nodes at the same
