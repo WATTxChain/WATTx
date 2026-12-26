@@ -16,6 +16,7 @@
 #include <qt/recentrequeststablemodel.h>
 #include <qt/receivecoinsdialog.h>
 #include <qt/hardwaresigntx.h>
+#include <key_io.h>
 
 #include <QDialog>
 #include <QString>
@@ -119,13 +120,15 @@ bool ReceiveRequestDialog::getDefaultAddress()
     if(!model || !model->getRecentRequestsTableModel())
         return false;
 
-    // Get the last address from the request history list that have empty label, message and amount
+    // Get the last address from the request history list that have empty label, message and amount.
+    // Skip stealth (sx1...) requests saved by v0.1.8 and older: ordinary payments cannot reach them.
     const RecentRequestsTableModel *submodel = model->getRecentRequestsTableModel();
     bool foundDefault = false;
     for(int i = submodel->rowCount(QModelIndex()) -1; i >= 0; i--)
     {
         SendCoinsRecipient entry = submodel->entry(i).recipient;
-        if(entry.label.isEmpty() && entry.message.isEmpty() && entry.amount == 0)
+        if(entry.label.isEmpty() && entry.message.isEmpty() && entry.amount == 0 &&
+           IsValidDestinationString(entry.address.toStdString()))
         {
             info = entry;
             foundDefault = true;

@@ -230,6 +230,7 @@ std::shared_ptr<CWallet> SetupDescriptorsWallet(interfaces::Node& node, TestChai
     wallet->SetLastBlockProcessed(2005, WITH_LOCK(node.context()->chainman->GetMutex(), return node.context()->chainman->ActiveChain().Tip()->GetBlockHash()));
     SyncUpWallet(wallet, node);
     wallet->SetBroadcastTransactions(true);
+    wallet->InitPrivacyManagers(); // as when a real wallet is loaded
     return wallet;
 }
 
@@ -342,13 +343,15 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
             QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("payment_header")->text(), QString("Payment information"));
             QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("uri_tag")->text(), QString("URI:"));
             QString uri = receiveRequestDialog->QObject::findChild<QLabel*>("uri_content")->text();
-            QCOMPARE(uri.count("qtum:"), 1);
+            QCOMPARE(uri.count("wattx:"), 1);
             QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("address_tag")->text(), QString("Address:"));
             QVERIFY(address.isEmpty());
             address = receiveRequestDialog->QObject::findChild<QLabel*>("address_content")->text();
             QVERIFY(!address.isEmpty());
         }
     }
+    // The address must be one that any wallet can pay
+    QVERIFY(IsValidDestinationString(address.toStdString()));
 
     // Check addition to history
     int currentRowCount = requestTableModel->rowCount({});
@@ -378,6 +381,15 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
 
     // Check removal from wallet
     QCOMPARE(walletModel.wallet().getAddressReceiveRequests().size(), size_t{0});
+
+    // A blank stealth request saved by v0.1.8 or older must not become the default receiving address
+    std::string stealth_address, stealth_error;
+    QVERIFY(walletModel.wallet().generateStealthAddress("", stealth_address, stealth_error));
+    requestTableModel->addNewRequest(SendCoinsRecipient(QString::fromStdString(stealth_address), "", 0, ""));
+    ReceiveRequestDialog defaultDialog(platformStyle.get());
+    defaultDialog.setModel(&walletModel);
+    const QString default_address = defaultDialog.findChild<QLabel*>("address_content")->text();
+    QVERIFY(IsValidDestinationString(default_address.toStdString()));
 }
 
 void TestGUIWatchOnly(interfaces::Node& node, TestChain100Setup& test)
