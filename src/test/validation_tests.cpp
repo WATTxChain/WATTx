@@ -23,19 +23,19 @@ BOOST_FIXTURE_TEST_SUITE(validation_tests, TestingSetup)
 
 static void TestBlockSubsidyHalvings(const Consensus::Params& consensusParams)
 {
-    int maxHalvings = 7;
-    CAmount nInitialSubsidy = 4 * COIN;
-
-    CAmount nPreviousSubsidy = nInitialSubsidy * 2; // for height == LastPoWBlock + 1
-    BOOST_CHECK_EQUAL(nPreviousSubsidy, nInitialSubsidy * 2);
-    for (int nHalvings = 0; nHalvings < maxHalvings; nHalvings++) {
-        int nHeight = nHalvings * consensusParams.nSubsidyHalvingInterval + consensusParams.nLastBigReward + 1;
-        CAmount nSubsidy = GetBlockSubsidy(nHeight, consensusParams);
-        BOOST_CHECK(nSubsidy <= nInitialSubsidy);
-        BOOST_CHECK_EQUAL(nSubsidy, nPreviousSubsidy / 2);
-        nPreviousSubsidy = nSubsidy;
+    // 50 WTX, halved until less than a satoshi is left
+    const int interval = consensusParams.nSubsidyHalvingInterval;
+    CAmount expected = 50 * COIN;
+    int halvings = 0;
+    for (; expected > 0; halvings++, expected /= 2) {
+        BOOST_CHECK_EQUAL(GetBlockSubsidy(halvings * interval + 1, consensusParams), expected);
+        BOOST_CHECK_EQUAL(GetBlockSubsidy((halvings + 1) * interval, consensusParams), expected);
     }
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(maxHalvings * consensusParams.nSubsidyHalvingInterval + consensusParams.nLastBigReward + 1, consensusParams), 0);
+    BOOST_CHECK_EQUAL(halvings, 33);
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(halvings * interval + 1, consensusParams), 0);
+    // Shifting by 64 or more would be undefined
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(64 * interval + 1, consensusParams), 0);
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(100 * interval + 1, consensusParams), 0);
 }
 
 static void TestBlockSubsidyHalvings(int nSubsidyHalvingInterval)
@@ -43,63 +43,34 @@ static void TestBlockSubsidyHalvings(int nSubsidyHalvingInterval)
     Consensus::Params consensusParams;
     consensusParams.nSubsidyHalvingInterval = nSubsidyHalvingInterval;
     consensusParams.nReduceBlocktimeHeight = 0x7fffffff;
+    consensusParams.nLastBigReward = 0; // has no default
     TestBlockSubsidyHalvings(consensusParams);
 }
 
 BOOST_AUTO_TEST_CASE(block_subsidy_test)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    Consensus::Params consensusParams = chainParams->GetConsensus();
-    consensusParams.nReduceBlocktimeHeight = 0x7fffffff; // Check for the halving before fork for target spacing
-    TestBlockSubsidyHalvings(consensusParams); // As in main
+    TestBlockSubsidyHalvings(chainParams->GetConsensus()); // As in main
     TestBlockSubsidyHalvings(150); // As in regtest
     TestBlockSubsidyHalvings(1000); // Just another interval
 }
 
 BOOST_AUTO_TEST_CASE(subsidy_limit_test)
 {
+    // Every mainnet block until the reward runs out: just under 21,000,000 WTX in total
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    Consensus::Params consensusParams = chainParams->GetConsensus();
-    consensusParams.nReduceBlocktimeHeight = 800000; // Check for the halving after fork for target spacing
-    int nMaxHeight = 14000000 * consensusParams.nBlocktimeDownscaleFactor;
+    const Consensus::Params& consensusParams = chainParams->GetConsensus();
     CAmount nSum = 0;
-    for (int nHeight = 1; nHeight < nMaxHeight; nHeight++) {
-        CAmount nSubsidy = GetBlockSubsidy(nHeight, consensusParams);
-        int nSubsidyHalvingWeight = consensusParams.SubsidyHalvingWeight(nHeight);
-        int nSubsidyHalvingInterval = consensusParams.SubsidyHalvingInterval(nHeight);
-        int nBlocktimeDownscaleFactor = consensusParams.BlocktimeDownscaleFactor(nHeight);
-
-        if(nSubsidyHalvingWeight <= 0){
-            BOOST_CHECK_EQUAL(nSubsidy, (20000 * COIN));
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval){
-            BOOST_CHECK_EQUAL(nSubsidy, 4 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval*2){
-            BOOST_CHECK_EQUAL(nSubsidy, 2 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval*3){
-            BOOST_CHECK_EQUAL(nSubsidy, 1 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval*4){
-            BOOST_CHECK_EQUAL(nSubsidy, 0.5 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval*5){
-            BOOST_CHECK_EQUAL(nSubsidy, 0.25 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval*6){
-            BOOST_CHECK_EQUAL(nSubsidy, 0.125 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else if(nSubsidyHalvingWeight <= nSubsidyHalvingInterval*7){
-            BOOST_CHECK_EQUAL(nSubsidy, 0.0625 * COIN / nBlocktimeDownscaleFactor);
-        }
-        else{
-            BOOST_CHECK_EQUAL(nSubsidy, 0);
-        }
+    CAmount nPrevious = 50 * COIN;
+    for (int nHeight = 1; nHeight <= 34 * 210000; nHeight++) {
+        const CAmount nSubsidy = GetBlockSubsidy(nHeight, consensusParams);
+        BOOST_REQUIRE(nSubsidy <= nPrevious);
+        nPrevious = nSubsidy;
         nSum += nSubsidy;
-        BOOST_CHECK(MoneyRange(nSum));
+        BOOST_REQUIRE(MoneyRange(nSum));
     }
-    BOOST_CHECK_EQUAL(nSum, CAmount{10782240625000000});
+    BOOST_CHECK_EQUAL(nPrevious, 0);
+    BOOST_CHECK_EQUAL(nSum, CAmount{2099999997690000});
 }
 
 BOOST_AUTO_TEST_CASE(signet_parse_tests)
@@ -178,11 +149,11 @@ BOOST_AUTO_TEST_CASE(test_assumeutxo)
     }
 
     const auto out110 = *params->AssumeutxoForHeight(2010);
-    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "62528c92991cbedf47bdf3f0f5a0ad1e07bce4b2a35500beabe3f87fa5cca44f");
+    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "df9c89ef054fe6ffc36dbc51124b28296ebe19a0b96135b1fe1be72ac8ac1b69");
     BOOST_CHECK_EQUAL(out110.m_chain_tx_count, 2011U);
 
-    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256{"292911929ab59409569a86bae416da0ba697fd7086b107ddd0a8eeaddba91b4d"});
-    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "62528c92991cbedf47bdf3f0f5a0ad1e07bce4b2a35500beabe3f87fa5cca44f");
+    const auto out110_2 = params->AssumeutxoForBlockhash(out110.blockhash).value();
+    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "df9c89ef054fe6ffc36dbc51124b28296ebe19a0b96135b1fe1be72ac8ac1b69");
     BOOST_CHECK_EQUAL(out110_2.m_chain_tx_count, 2011U);
 }
 

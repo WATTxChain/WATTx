@@ -441,7 +441,11 @@ BOOST_FIXTURE_TEST_CASE(improves_feerate, TestChain100Setup)
     const auto res3 = ImprovesFeerateDiagram(*changeset);
     BOOST_CHECK(res3.has_value());
     BOOST_CHECK(res3.value().first == DiagramCheckError::UNCALCULABLE);
-    BOOST_CHECK(res3.value().second == strprintf("%s has 2 ancestors, max 1 allowed", tx5->GetHash().GetHex()));
+    // All three are in the way; the error names the one with the lowest hash.
+    const auto first = *CTxMemPool::setEntries{entry1, entry2, entry5}.begin();
+    BOOST_CHECK_EQUAL(res3.value().second, first == entry5 ? strprintf("%s has 2 ancestors, max 1 allowed", tx5->GetHash().GetHex()) :
+                                           first == entry1 ? strprintf("%s has 2 descendants, max 1 allowed", tx1->GetHash().GetHex()) :
+                                                             strprintf("%s has both ancestor and descendant, exceeding cluster limit of 2", tx2->GetHash().GetHex()));
 }
 
 BOOST_FIXTURE_TEST_CASE(calc_feerate_diagram_rbf, TestChain100Setup)
@@ -610,7 +614,7 @@ BOOST_FIXTURE_TEST_CASE(calc_feerate_diagram_rbf, TestChain100Setup)
     // Add another descendant to conflict_1, making the cluster size > 2 should fail at this point.
     const auto conflict_1_grand_child = make_tx(/*inputs=*/{conflict_1_child}, /*output_values=*/ {995 * CENT});
     AddToMempool(pool, entry.Fee(high_fee).FromTx(conflict_1_grand_child));
-    const auto conflict_1_grand_child_entry = pool.GetIter(conflict_1_child->GetHash()).value();
+    const auto conflict_1_grand_child_entry = pool.GetIter(conflict_1_grand_child->GetHash()).value();
 
     {
         auto changeset = pool.GetChangeSet();
@@ -623,8 +627,12 @@ BOOST_FIXTURE_TEST_CASE(calc_feerate_diagram_rbf, TestChain100Setup)
         const auto replace_cluster_size_3{changeset->CalculateChunksForRBF()};
 
         BOOST_CHECK(!replace_cluster_size_3.has_value());
-        BOOST_CHECK_EQUAL(util::ErrorString(replace_cluster_size_3).original, strprintf("%s has 2 descendants, max 1 allowed", conflict_1->GetHash().GetHex()));
-        // CheckConflictTopology generated the error message from the first conflict in direct_conflicts list ordered by hash
+        // The error names the conflict with the lowest hash: conflict_1, its child or its grandchild
+        const auto first = *CTxMemPool::setEntries{conflict_1_entry, conflict_1_child_entry, conflict_1_grand_child_entry}.begin();
+        BOOST_CHECK_EQUAL(util::ErrorString(replace_cluster_size_3).original,
+                          first == conflict_1_entry ? strprintf("%s has 2 descendants, max 1 allowed", conflict_1->GetHash().GetHex()) :
+                          first == conflict_1_child_entry ? strprintf("%s has both ancestor and descendant, exceeding cluster limit of 2", conflict_1_child->GetHash().GetHex()) :
+                                                            strprintf("%s has 2 ancestors, max 1 allowed", conflict_1_grand_child->GetHash().GetHex()));
     }
 }
 

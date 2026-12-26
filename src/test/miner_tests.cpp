@@ -442,16 +442,18 @@ void MinerTestingSetup::TestBasicMining(const CScript& scriptPubKey, const std::
         // Test GetBlockSubsidy directly since creating millions of dummy blocks is impractical
         // WATTx REGTEST: SubsidyHalvingIntervalV2=200, SubsidyHalvingWeight(h)=h-3
         // halvings = (h-4)/200; boundaries at heights 204, 404, 604, etc.
-        BOOST_CHECK(GetBlockSubsidy(1, consensusParams) == 500000000);         // no halving
-        BOOST_CHECK(GetBlockSubsidy(203, consensusParams) == 500000000);       // last before 1st halving
-        BOOST_CHECK(GetBlockSubsidy(204, consensusParams) == 250000000);       // 1st halving
-        BOOST_CHECK(GetBlockSubsidy(551, consensusParams) == 125000000);       // 2nd halving (our chain height)
-        BOOST_CHECK(GetBlockSubsidy(604, consensusParams) == 62500000);        // 3rd halving
-        BOOST_CHECK(GetBlockSubsidy(1404, consensusParams) == 0);              // after 7th halving (zero reward)
+        BOOST_CHECK(GetBlockSubsidy(1, consensusParams) == 50 * COIN);         // no halving
+        BOOST_CHECK(GetBlockSubsidy(203, consensusParams) == 50 * COIN);       // last before 1st halving
+        BOOST_CHECK(GetBlockSubsidy(204, consensusParams) == 25 * COIN);       // 1st halving
+        BOOST_CHECK(GetBlockSubsidy(551, consensusParams) == 1250000000);       // 2nd halving (our chain height)
+        BOOST_CHECK(GetBlockSubsidy(604, consensusParams) == 625000000);        // 3rd halving
+        BOOST_CHECK(GetBlockSubsidy(1404, consensusParams) == 39062500);       // 7th halving: the series goes on
+        BOOST_CHECK(GetBlockSubsidy(6603, consensusParams) == 1);              // 32nd halving: the last satoshi
+        BOOST_CHECK(GetBlockSubsidy(6604, consensusParams) == 0);              // 33rd halving
         // Integration test: verify createNewBlock produces correct reward at current height
         auto pblocktemplate = mining->createNewBlock(options);
         BOOST_REQUIRE(pblocktemplate);
-        BOOST_CHECK(calculateReward(pblocktemplate->getBlock(), *m_node.chainman) == 125000000);
+        BOOST_CHECK(calculateReward(pblocktemplate->getBlock(), *m_node.chainman) == 1250000000);
 
         // invalid p2sh txn in tx_mempool: WATTx block assembler includes the parent
         // tx (valid) but the child tx with invalid P2SH script gets filtered out
