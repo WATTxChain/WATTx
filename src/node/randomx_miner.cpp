@@ -71,11 +71,11 @@ RandomXMiner::RandomXMiner() {
 }
 
 RandomXMiner::~RandomXMiner() {
-    StopMining();
     Cleanup();
 }
 
-// Internal cleanup without locking - called when mutex is already held
+// Internal cleanup without locking - the caller holds m_mutex and m_vmMutex, and
+// has joined every worker: they run on the VMs destroyed here.
 void RandomXMiner::CleanupInternal() {
     // Destroy mining VMs first
     for (auto* vm : m_vms) {
@@ -107,7 +107,10 @@ void RandomXMiner::CleanupInternal() {
 }
 
 void RandomXMiner::Cleanup() {
+    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+    StopMiningInternal();
     std::lock_guard<std::mutex> lock(m_mutex);
+    std::lock_guard<std::mutex> vm_lock(m_vmMutex);
     CleanupInternal();
 }
 
@@ -143,7 +146,16 @@ bool RandomXMiner::HasLargePages() {
 }
 
 bool RandomXMiner::Initialize(const void* key, size_t keySize, Mode mode, bool safeMode) {
+    // Workers execute on VMs that the cleanup below frees, so they must be gone
+    // first. The GUI calls this from two threads; without the lifecycle lock a
+    // concurrent start could leave workers running on freed code pages.
+    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+    StopMiningInternal();
+
     std::lock_guard<std::mutex> lock(m_mutex);
+    // Held until the new context is ready: a block being verified meanwhile waits
+    // for it instead of finding an uninitialised context.
+    std::lock_guard<std::mutex> vm_lock(m_vmMutex);
 
     // Cleanup any existing context (use internal version since we already hold the lock)
     if (m_initialized) {
@@ -239,23 +251,45 @@ bool RandomXMiner::Initialize(const void* key, size_t keySize, Mode mode, bool s
 }
 
 bool RandomXMiner::ReinitializeIfNeeded(const void* key, size_t keySize) {
-    // Check if key has changed
-    if (m_currentKey.size() == keySize &&
-        std::memcmp(m_currentKey.data(), key, keySize) == 0) {
-        return true;  // Key unchanged, no reinitialization needed
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (HasKey(key, keySize)) return true;  // Key unchanged, no reinitialization needed
     }
 
     LogPrintf("RandomX: Key changed, reinitializing...\n");
     return Initialize(key, keySize, m_mode);
 }
 
+bool RandomXMiner::HasKey(const void* key, size_t keySize) const {
+    return m_initialized && m_currentKey.size() == keySize &&
+           std::memcmp(m_currentKey.data(), key, keySize) == 0;
+}
+
+bool RandomXMiner::CalculateHashWithKey(const void* key, size_t keySize,
+                                        const void* input, size_t inputSize, void* output) {
+    // Another thread can re-key the shared context between our two steps, so check
+    // the key again under the lock that the hash itself runs under.
+    for (int attempt = 0; attempt < 8; attempt++) {
+        if (!ReinitializeIfNeeded(key, keySize)) break;
+        std::lock_guard<std::mutex> lock(m_vmMutex);
+        if (!HasKey(key, keySize)) continue;
+        return CalculateHashInternal(input, inputSize, output);
+    }
+    std::memset(output, 0xFF, HASH_SIZE);  // never meets a target
+    return false;
+}
+
 void RandomXMiner::CalculateHash(const void* input, size_t inputSize, void* output) {
     std::lock_guard<std::mutex> lock(m_vmMutex);
+    // Callers recognise the all-zero hash as "could not compute".
+    if (!CalculateHashInternal(input, inputSize, output)) std::memset(output, 0, HASH_SIZE);
+}
 
+bool RandomXMiner::CalculateHashInternal(const void* input, size_t inputSize, void* output) {
     if (!m_initialized) {
         LogPrintf("RandomX: Not initialized, cannot calculate hash\n");
-        std::memset(output, 0, HASH_SIZE);
-        return;
+        std::memset(output, 0xFF, HASH_SIZE);
+        return false;
     }
 
     // Use dedicated validation VM (separate from mining VMs to avoid race conditions)
@@ -268,12 +302,13 @@ void RandomXMiner::CalculateHash(const void* input, size_t inputSize, void* outp
         );
         if (!m_validationVm) {
             LogPrintf("RandomX: Failed to create validation VM\n");
-            std::memset(output, 0, HASH_SIZE);
-            return;
+            std::memset(output, 0xFF, HASH_SIZE);
+            return false;
         }
     }
 
     randomx_calculate_hash(m_validationVm, input, inputSize, output);
+    return true;
 }
 
 bool RandomXMiner::MeetsTarget(const uint256& hash, const uint256& target) {
@@ -367,7 +402,8 @@ void RandomXMiner::SetLowThreadPriority() {
 void RandomXMiner::StartMining(const CBlock& block, const uint256& target,
                                 int numThreads, BlockFoundCallback callback) {
     // Stop any existing mining
-    StopMining();
+    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+    StopMiningInternal();
 
     if (!m_initialized) {
         LogPrintf("RandomX: Cannot start mining - not initialized\n");
@@ -456,7 +492,8 @@ bool RandomXMiner::StartBlobMining(const std::vector<unsigned char>& blob, size_
                                    const uint256& target, int numThreads,
                                    ShareFoundCallback callback) {
     // Stop any existing mining
-    StopMining();
+    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+    StopMiningInternal();
 
     if (!m_initialized) {
         LogPrintf("RandomX: Cannot start blob mining - not initialized\n");
@@ -653,7 +690,12 @@ void RandomXMiner::MineThread(int threadId, CBlock block, uint256 target,
 }
 
 void RandomXMiner::StopMining() {
-    if (!m_mining) return;
+    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+    StopMiningInternal();
+}
+
+void RandomXMiner::StopMiningInternal() {
+    if (!m_mining && m_threads.empty()) return;
 
     LogPrintf("RandomX: Stopping mining...\n");
     m_stopMining = true;

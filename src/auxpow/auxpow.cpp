@@ -217,9 +217,7 @@ uint256 CMoneroBlockHeader::GetPoWHash() const {
     uint256 hash;
     if (!seed_hash.IsNull()) {
         auto& miner = node::GetRandomXAuxMiner();
-        if (miner.ReinitializeIfNeeded(seed_hash.data(), 32)) {
-            miner.CalculateHash(blob.data(), blob.size(), hash.data());
-        } else {
+        if (!miner.CalculateHashWithKey(seed_hash.data(), 32, blob.data(), blob.size(), hash.data())) {
             LogPrintf("AuxPoW: Failed to init aux RandomX with seed %s\n",
                       seed_hash.GetHex().substr(0, 16));
             // Fail closed: all-FF never meets a target; a default (zero)
@@ -232,6 +230,8 @@ uint256 CMoneroBlockHeader::GetPoWHash() const {
         auto& miner = node::GetRandomXMiner();
         if (miner.IsInitialized()) {
             miner.CalculateHash(blob.data(), blob.size(), hash.data());
+            // CalculateHash() reports failure as zero, which would meet every target.
+            if (hash.IsNull()) std::memset(hash.begin(), 0xFF, 32);
         } else {
             hash = Hash(blob);
             LogPrintf("AuxPoW: Warning - no seed and RandomX not initialized, using SHA256d fallback\n");

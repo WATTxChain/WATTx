@@ -90,6 +90,15 @@ public:
     void CalculateHash(const void* input, size_t inputSize, void* output);
 
     /**
+     * Re-key the context if needed and hash, as one step: no other thread can
+     * change the key in between.
+     * @return false when it could not hash; output is then all 0xFF, which never
+     *         meets a target
+     */
+    bool CalculateHashWithKey(const void* key, size_t keySize,
+                              const void* input, size_t inputSize, void* output);
+
+    /**
      * Check if a hash meets the target difficulty
      * @param hash The 32-byte hash to check
      * @param target The target threshold (hash must be <= target)
@@ -203,8 +212,17 @@ private:
     /** Cleanup RandomX resources */
     void Cleanup();
 
-    /** Internal cleanup without locking (called when mutex is already held) */
+    /** Internal cleanup (caller holds m_mutex and m_vmMutex, workers joined) */
     void CleanupInternal();
+
+    /** Join every worker (caller holds m_lifecycleMutex, and not m_vmMutex) */
+    void StopMiningInternal();
+
+    /** Whether the context is ready with this key (caller holds m_mutex or m_vmMutex) */
+    bool HasKey(const void* key, size_t keySize) const;
+
+    /** Hash with the validation VM (caller holds m_vmMutex); false if it cannot */
+    bool CalculateHashInternal(const void* input, size_t inputSize, void* output);
 
     // RandomX objects
     randomx_cache* m_cache{nullptr};
@@ -232,7 +250,9 @@ private:
     // Mining threads
     std::vector<std::thread> m_threads;
 
-    // Synchronization
+    // Synchronization. Lock order: m_lifecycleMutex, m_mutex, m_vmMutex. Workers
+    // only take m_vmMutex, so joining them under the lifecycle lock cannot deadlock.
+    std::mutex m_lifecycleMutex;  // start, stop, initialize and cleanup, one at a time
     mutable std::mutex m_mutex;
     mutable std::mutex m_vmMutex;
 

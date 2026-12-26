@@ -4,6 +4,12 @@
 
 #include <chain.h>
 #include <chainparams.h>
+#include <atomic>
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
 #include <boost/test/unit_test.hpp>
 
 #include <crypto/x25x/x25x.h>
@@ -463,6 +469,81 @@ BOOST_AUTO_TEST_CASE(x25x_lane_opens_at_the_fork_without_touching_the_past)
     // Never a solo block, and not in the list that past spacing was computed from.
     BOOST_CHECK(!x25x::IsAlgorithmEnabled(x25x::Algorithm::X25X));
     BOOST_CHECK_EQUAL(x25x::GetEnabledAlgorithms().size(), 7U);
+}
+
+/**
+ * Start, stop, change thread count and change key from several threads while
+ * another one verifies hashes. The miner used to free the VMs under running
+ * workers here (a wallet crash when the core count was changed), and a verifier
+ * could hash with another thread's key or get the all-zero hash, which meets
+ * every target.
+ */
+BOOST_AUTO_TEST_CASE(randomx_miner_concurrent_lifecycle)
+{
+    node::RandomXMiner miner;
+    const uint256 key_a = uint256::ONE;
+    const uint256 key_b = uint256::FromHex(std::string(64, '7')).value();
+    const std::vector<unsigned char> blob(76, 0x42);
+
+    const auto reference = [&](const uint256& key) {
+        node::RandomXMiner fresh;
+        BOOST_REQUIRE(fresh.Initialize(key.data(), 32));
+        uint256 hash;
+        fresh.CalculateHash(blob.data(), blob.size(), hash.data());
+        return hash;
+    };
+    const uint256 want_a = reference(key_a);
+    const uint256 want_b = reference(key_b);
+    BOOST_CHECK(want_a != want_b);
+
+    // Not keyed yet: the plain call reports failure as zero, the keyed one keys itself.
+    uint256 unkeyed;
+    miner.CalculateHash(blob.data(), blob.size(), unkeyed.data());
+    BOOST_CHECK(unkeyed.IsNull());
+
+    BOOST_REQUIRE(miner.Initialize(key_a.data(), 32));
+    std::atomic<bool> stop{false};
+    std::atomic<int> bad{0}, checked{0};
+    const uint256 no_share;  // target zero: workers just keep hashing
+
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 2; t++) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; !stop; i++) {
+                miner.StartBlobMining(blob, 39, no_share, 1 + (i + t) % 3, [](uint32_t, const uint256&) {});
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                if (i % 2) miner.StopMining();
+            }
+        });
+    }
+    threads.emplace_back([&] {
+        for (int i = 0; !stop; i++) {
+            const uint256& key = i % 2 ? key_a : key_b;
+            miner.Initialize(key.data(), 32);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        }
+    });
+    threads.emplace_back([&] {
+        for (int i = 0; !stop; i++) {
+            const bool a = i % 2;
+            uint256 hash;
+            const uint256& key = a ? key_a : key_b;
+            if (miner.CalculateHashWithKey(key.data(), 32, blob.data(), blob.size(), hash.data())) {
+                if (hash != (a ? want_a : want_b)) bad++;
+                checked++;
+            } else if (hash.IsNull()) {
+                bad++;
+            }
+        }
+    });
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+    stop = true;
+    for (auto& t : threads) t.join();
+    miner.StopMining();
+
+    BOOST_CHECK_EQUAL(bad.load(), 0);
+    BOOST_CHECK_GT(checked.load(), 0);
+    BOOST_CHECK(!miner.IsMining());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
