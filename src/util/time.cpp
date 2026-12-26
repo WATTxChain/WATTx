@@ -142,27 +142,20 @@ std::optional<int64_t> ParseISO8601DateTime(std::string_view str)
     const auto tp{std::chrono::sys_days{ymd} + time};
     return int64_t{TicksSinceEpoch<std::chrono::seconds>(tp)};
 #else
-    // Fallback for compilers without C++20 calendar types
-    std::tm tm{};
-    tm.tm_year = *year - 1900;
-    tm.tm_mon = *month - 1;
-    tm.tm_mday = *day;
-    tm.tm_hour = *hour;
-    tm.tm_min = *min;
-    tm.tm_sec = *sec;
-    tm.tm_isdst = 0;
-    // Validate basic ranges
-    if (*month < 1 || *month > 12 || *day < 1 || *day > 31 ||
-        *hour > 23 || *min > 59 || *sec > 59) {
+    // Fallback for compilers without C++20 calendar types. Not timegm: it returns -1 both for
+    // an error and for the second before 1970, and turns February 31 into March 3.
+    const int64_t y{*year};
+    const bool leap{(y % 4 == 0 && y % 100 != 0) || y % 400 == 0};
+    static constexpr int MONTH_DAYS[]{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (*month < 1 || *month > 12 || *day < 1 || *day > MONTH_DAYS[*month - 1] + (*month == 2 && leap)) {
         return {};
     }
-#ifdef _WIN32
-    std::time_t result = _mkgmtime(&tm);
-#else
-    std::time_t result = timegm(&tm);
-#endif
-    if (result == -1) return {};
-    return static_cast<int64_t>(result);
+    // Days from 0000-03-01, counting years from March so that a leap day comes last,
+    // 400 years (146097 days) on so that nothing is negative
+    const int64_t my{y + 400 - (*month <= 2)};
+    const int64_t days{my * 365 + my / 4 - my / 100 + my / 400 + (153 * ((*month + 9) % 12) + 2) / 5 + *day - 1};
+    constexpr int64_t EPOCH_DAYS{719468 + 146097};
+    return (days - EPOCH_DAYS) * 86400 + int64_t{*hour} * 3600 + int64_t{*min} * 60 + *sec;
 #endif
 }
 

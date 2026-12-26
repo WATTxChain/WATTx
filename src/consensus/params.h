@@ -407,11 +407,15 @@ struct Params {
      * Merged-mining hard fork. From this height:
      *  - GooseCoin (RandomX) and HelpTheHomeless (X25X) parent proofs are accepted;
      *  - X25X has its own difficulty lane (algorithm id 6, reserved until now);
-     *  - a merged block's proof must be of the algorithm the block declares.
+     *  - a merged block's proof must be of the algorithm the block declares;
+     *  - a mined block must be dated after the median of the last 11 blocks, as a staked one.
      * Before it, every rule is as in v0.1.7.7: older nodes reject blocks that use the
      * new ones, so the height must leave time for everyone to upgrade.
      */
     int nAuxPowForkHeight{std::numeric_limits<int>::max()};
+    /** How far ahead of the clock a mined block may be dated. Any height: like the drift of
+     *  staked blocks it depends on the clock, so it never refuses a block of the past. */
+    int64_t nMaxMinedBlockFutureTime{120};
     bool IsAuxPowForkActive(int height) const { return height >= nAuxPowForkHeight; }
 
     /** Target of the first X25X block; there is no earlier one to retarget from.

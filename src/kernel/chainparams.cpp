@@ -1034,9 +1034,9 @@ public:
         m_assumeutxo_data = {
             {
                 .height = 2010,
-                .hash_serialized = AssumeutxoHash{uint256{"62528c92991cbedf47bdf3f0f5a0ad1e07bce4b2a35500beabe3f87fa5cca44f"}},
+                .hash_serialized = AssumeutxoHash{uint256{"df9c89ef054fe6ffc36dbc51124b28296ebe19a0b96135b1fe1be72ac8ac1b69"}},
                 .m_chain_tx_count = 2011,
-                .blockhash = consteval_ctor(uint256{"292911929ab59409569a86bae416da0ba697fd7086b107ddd0a8eeaddba91b4d"}),
+                .blockhash = consteval_ctor(uint256{"43df70ca2cd7c9b4096106f5cf0523744c71750f1ebcade5df516f2a296ff9b2"}),
             }
         };
     }

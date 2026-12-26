@@ -363,4 +363,40 @@ BOOST_AUTO_TEST_CASE(witness_commitment_index)
 
     BOOST_CHECK_EQUAL(GetWitnessCommitmentIndex(pblock), 2);
 }
+// A mined block may not be dated far ahead of the clock nor, from the AuxPoW fork on, before the median of the
+// last 11 blocks.
+BOOST_FIXTURE_TEST_CASE(mined_block_time, TestChain100Setup)
+{
+    LOCK(::cs_main);
+    ChainstateManager& chainman = *Assert(m_node.chainman);
+    Chainstate& chainstate = chainman.ActiveChainstate();
+    CBlockIndex* tip = chainstate.m_chain.Tip();
+    CBlock block = CreateBlock({}, CScript() << OP_TRUE, chainstate);
+    BOOST_REQUIRE(block.IsProofOfWork());
+
+    const auto check = [&](int64_t time) {
+        block.nTime = time;
+        BlockValidationState state;
+        TestBlockValidity(state, chainman.GetParams(), chainstate, block, tip, /*fCheckPOW=*/false);
+        return state.GetRejectReason();
+    };
+    auto& consensus = const_cast<Consensus::Params&>(chainman.GetConsensus());
+    const int64_t median = tip->GetMedianTimePast();
+    const int64_t limit = GetTime() + consensus.nMaxMinedBlockFutureTime;
+
+    BOOST_CHECK_EQUAL(check(median), "time-too-old");
+    BOOST_CHECK_EQUAL(check(median + 1), "");
+    BOOST_CHECK_EQUAL(check(limit), "");
+    BOOST_CHECK_EQUAL(check(limit + 1), "time-too-new");
+    BOOST_CHECK_EQUAL(check(limit + 10 * 365 * 86400), "time-too-new");
+
+    // Blocks before the fork may be older than the median, as when they were mined
+    const int fork_height = consensus.nAuxPowForkHeight;
+    consensus.nAuxPowForkHeight = tip->nHeight + 2;
+    BOOST_CHECK_EQUAL(check(median), "");
+    BOOST_CHECK_EQUAL(check(limit + 1), "time-too-new");
+    consensus.nAuxPowForkHeight = tip->nHeight + 1;
+    BOOST_CHECK_EQUAL(check(median), "time-too-old");
+    consensus.nAuxPowForkHeight = fork_height;
+}
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,3 +1,4 @@
+#include <util/time.h>
 #include <boost/test/unit_test.hpp>
 #include <test/qtumtests/test_utils.h>
 #include <qtum/qtumutils.h>
@@ -180,6 +181,7 @@ void createNewBlocks(TestChain100Setup* testChain100Setup, size_t n){
         dev::h256 oldHashUTXORoot = globalState->rootHashUTXO();
         for(size_t i = 0; i < n; i++){
             testChain100Setup->CreateAndProcessBlock({}, GetScriptForRawPubKey(testChain100Setup->coinbaseKey.GetPubKey()));
+            SetMockTime(GetTime() + 1); // blocks may not run ahead of the clock
         }
         globalState->setRoot(oldHashStateRoot);
         globalState->setRootUTXO(oldHashUTXORoot);
