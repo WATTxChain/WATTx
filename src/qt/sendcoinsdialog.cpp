@@ -846,6 +846,9 @@ void SendCoinsDialog::processSendCoinsReturn(const WalletModel::SendCoinsReturn 
     case WalletModel::InvalidAddress:
         msgParams.first = tr("The recipient address is not valid. Please recheck.");
         break;
+    case WalletModel::StealthAddress:
+        msgParams.first = tr("Ordinary payments cannot reach a stealth address (sx1...). Nothing was sent. Ask the recipient for a normal WTX address.");
+        break;
     case WalletModel::InvalidAmount:
         msgParams.first = tr("The amount to pay must be larger than 0.");
         break;

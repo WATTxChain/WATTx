@@ -67,6 +67,7 @@ public:
         OK,
         InvalidAmount,
         InvalidAddress,
+        StealthAddress, // Valid sx1... address, but this is an ordinary payment
         AmountExceedsBalance,
         AmountWithFeeExceedsBalance,
         DuplicateAddress,

@@ -390,6 +390,19 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
     defaultDialog.setModel(&walletModel);
     const QString default_address = defaultDialog.findChild<QLabel*>("address_content")->text();
     QVERIFY(IsValidDestinationString(default_address.toStdString()));
+
+    // An ordinary payment to a stealth address must be refused, with a reason, before any coins are deducted
+    const CAmount balance_before = walletModel.wallet().getBalance();
+    WalletModelTransaction stealth_tx({SendCoinsRecipient(QString::fromStdString(stealth_address), "", 5 * COIN, "")});
+    QCOMPARE(walletModel.prepareTransaction(stealth_tx, wallet::CCoinControl{}).status, WalletModel::StealthAddress);
+    QString send_message;
+    QObject::connect(&sendCoinsDialog, &SendCoinsDialog::message, [&](const QString&, const QString& text, unsigned int) { send_message = text; });
+    SendCoinsEntry* stealth_entry = qobject_cast<SendCoinsEntry*>(sendCoinsDialog.findChild<QVBoxLayout*>("entries")->itemAt(0)->widget());
+    stealth_entry->findChild<QValidatedLineEdit*>("payTo")->setText(QString::fromStdString(stealth_address));
+    stealth_entry->findChild<BitcoinAmountField*>("payAmount")->setValue(5 * COIN);
+    QVERIFY(QMetaObject::invokeMethod(&sendCoinsDialog, "sendButtonClicked", Q_ARG(bool, false)));
+    QVERIFY(send_message.contains("sx1"));
+    QCOMPARE(walletModel.wallet().getBalance(), balance_before);
 }
 
 void TestGUIWatchOnly(interfaces::Node& node, TestChain100Setup& test)

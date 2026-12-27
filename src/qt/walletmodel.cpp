@@ -300,6 +300,12 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
             {
                 return InvalidAddress;
             }
+            // An ordinary payment to a stealth address would have an empty output script: the
+            // network refuses it, but the wallet would already have deducted the amount.
+            if(!IsValidDestinationString(rcp.address.toStdString()))
+            {
+                return StealthAddress;
+            }
             if(rcp.amount <= 0)
             {
                 return InvalidAmount;
