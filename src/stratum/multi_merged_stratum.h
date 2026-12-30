@@ -145,7 +145,11 @@ struct MultiMergedConfig {
     // knob so regtest can use an easy target (e.g. 0x1f0fffff) instead of the
     // diff-1 floor of DifficultyToTarget(). Zero = derive target from share_difficulty.
     uint32_t share_nbits = 0;
-    double pool_fee_percent = 0.1;   // 0.1% fee for WATTx Mining Game pools
+    // Pool fee, taken from the WATTx reward of every block the pool wins, before
+    // the rest is split between the miners. 0 = no fee.
+    double pool_fee_percent = 0.0;
+    // WATTx address that receives the fee. Empty => wattx_wallet_address.
+    std::string pool_fee_address;
 
     // Decentralization / anti-cheat caps (see ComputeRewardSplit). A miner's
     // reward is credited on at most `wallet_nethash_cap_percent` of any one
@@ -163,6 +167,15 @@ struct MultiMergedConfig {
     int hashrate_update_interval = 60;   // Update network stats every N seconds
     bool normalize_cross_algo = true;    // Normalize shares across different algorithms
 };
+
+/**
+ * Splits a block reward: first `fee_percent` of it to `fee_script`, then the rest
+ * between `recipients` in proportion to their share. The outputs always add up to
+ * exactly `reward`.
+ */
+std::vector<CTxOut> SplitBlockReward(CAmount reward,
+                                     const std::vector<std::pair<CScript, double>>& recipients,
+                                     const CScript& fee_script, double fee_percent);
 
 /**
  * Job for a specific algorithm (may include multiple parent chains)

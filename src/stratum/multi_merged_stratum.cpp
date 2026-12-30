@@ -140,8 +140,18 @@ bool MultiMergedStratumServer::Start(const MultiMergedConfig& config, interfaces
         LogPrintf("MultiMergedStratum: not starting: \"%s\" is not a WATTx address\n", config.wattx_wallet_address);
         return false;
     }
+    if (!config.pool_fee_address.empty() && !IsValidDestination(DecodeDestination(config.pool_fee_address))) {
+        LogPrintf("MultiMergedStratum: not starting: fee address \"%s\" is not a WATTx address\n", config.pool_fee_address);
+        return false;
+    }
+    if (!(config.pool_fee_percent >= 0.0 && config.pool_fee_percent <= 100.0)) {
+        LogPrintf("MultiMergedStratum: not starting: the pool fee must be between 0 and 100 percent\n");
+        return false;
+    }
 
     m_config = config;
+    if (m_config.pool_fee_address.empty()) m_config.pool_fee_address = m_config.wattx_wallet_address;
+    LogPrintf("MultiMergedStratum: pool fee %.2f%% -> %s\n", m_config.pool_fee_percent, m_config.pool_fee_address);
     m_wattx_mining = wattxMining;
 
     // Initialize parent chain handlers
@@ -1622,6 +1632,34 @@ void MultiMergedStratumServer::HandleGetJob(int client_id, const std::string& id
 // Job Management
 // ============================================================================
 
+std::vector<CTxOut> SplitBlockReward(CAmount reward,
+                                     const std::vector<std::pair<CScript, double>>& recipients,
+                                     const CScript& fee_script, double fee_percent)
+{
+    std::vector<CTxOut> outs;
+    double total_share = 0.0;
+    for (const auto& [script, share] : recipients) total_share += share;
+    if (reward <= 0 || recipients.empty() || !(total_share > 0.0)) return outs;
+
+    CAmount fee = 0;
+    if (fee_percent > 0.0 && !fee_script.empty()) {
+        fee = std::clamp<CAmount>((CAmount)((double)reward * fee_percent / 100.0), 0, reward);
+    }
+    const CAmount to_miners = reward - fee;
+
+    // Everyone gets floor(share/total * to_miners); the last one gets the exact remainder.
+    CAmount assigned = 0;
+    for (size_t i = 0; i < recipients.size(); i++) {
+        const CAmount left = to_miners - assigned;
+        const CAmount v = i + 1 == recipients.size() ? left
+            : std::clamp<CAmount>((CAmount)((recipients[i].second / total_share) * (double)to_miners), 0, left);
+        assigned += v;
+        if (v > 0) outs.emplace_back(v, recipients[i].first);
+    }
+    if (fee > 0) outs.emplace_back(fee, fee_script);
+    return outs;
+}
+
 CTransactionRef MultiMergedStratumServer::BuildPayoutCoinbase(
     const std::shared_ptr<interfaces::BlockTemplate>& tmpl)
 {
@@ -1656,9 +1694,6 @@ CTransactionRef MultiMergedStratumServer::BuildPayoutCoinbase(
             }
         }
     }
-    // No scored miners yet (or none with a valid address): keep the default coinbase.
-    if (recipients.empty() || total_share <= 0.0) return base_cb;
-
     // The reward output is the largest-value output; every other output (segwit
     // witness commitment OP_RETURN, gas refunds) is preserved verbatim so the block
     // stays valid. Only the reward is split.
@@ -1670,24 +1705,17 @@ CTransactionRef MultiMergedStratumServer::BuildPayoutCoinbase(
     }
     if (reward_idx < 0 || reward <= 0) return base_cb;
 
-    // Build miner outputs summing EXACTLY to `reward` (value conservation — consensus
-    // rejects any coinbase over subsidy+fees, so a rounding error can only fail to land,
-    // never mint). Assign floor(share/total * reward) to each; the last recipient gets
-    // the exact remainder.
-    std::vector<CTxOut> payout_outs;
-    CAmount assigned = 0;
-    for (size_t i = 0; i < recipients.size(); i++) {
-        CAmount v;
-        if (i + 1 == recipients.size()) {
-            v = reward - assigned;                       // exact remainder
-        } else {
-            v = (CAmount)((recipients[i].second / total_share) * (double)reward);
-            if (v < 0) v = 0;
-            if (v > reward - assigned) v = reward - assigned;
-        }
-        assigned += v;
-        if (v > 0) payout_outs.emplace_back(v, recipients[i].first);
+    // No scored miners yet (or none with a valid address): the template already pays
+    // the pool's own address. The fee is still its own output.
+    if (recipients.empty() || total_share <= 0.0) {
+        recipients.assign(1, {cb.vout[reward_idx].scriptPubKey, 1.0});
     }
+
+    // SplitBlockReward's outputs sum EXACTLY to `reward`: consensus rejects any
+    // coinbase over subsidy+fees.
+    const std::vector<CTxOut> payout_outs = SplitBlockReward(
+        reward, recipients, GetScriptForDestination(DecodeDestination(m_config.pool_fee_address)),
+        m_config.pool_fee_percent);
 
     // Reassemble vout: miner payout outputs replace the reward output, all other
     // outputs (witness commitment / refunds) kept in place.

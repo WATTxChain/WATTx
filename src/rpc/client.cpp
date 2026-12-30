@@ -444,6 +444,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "startmultimergedstratum", 5, "share_nbits" },
     { "startmultimergedstratum", 7, "wallet_nethash_cap_percent" },
     { "startmultimergedstratum", 8, "ip_nethash_cap_percent" },
+    { "startmultimergedstratum", 9, "pool_fee_percent" },
     { "startstratum", 0, "port" },
     { "undelegatestake", 1, "amount" },
 };

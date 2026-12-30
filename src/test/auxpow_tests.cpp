@@ -4,6 +4,7 @@
 
 #include <stratum/parent_chain_base.h>
 #include <stratum/goose_payouts.h>
+#include <stratum/multi_merged_stratum.h>
 #include <auxpow/auxpow.h>
 #include <auxpow/ethash_seal.h>
 #include <chainparams.h>
@@ -1647,6 +1648,46 @@ BOOST_AUTO_TEST_CASE(coinbase_only_block_drops_template_fees)
     BOOST_CHECK(Base::LowerAmount(tx, 1, 1));
     BOOST_CHECK((tx == std::vector<uint8_t>{0xAA, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0xBB}));
     BOOST_CHECK(!Base::LowerAmount(tx, 3, 1)); // runs past the end
+}
+
+// The pool fee comes off the top, and the outputs always add up to the whole reward.
+BOOST_AUTO_TEST_CASE(pool_fee_split)
+{
+    using merged_stratum::SplitBlockReward;
+    const CScript fee = CScript() << OP_1, a = CScript() << OP_2, b = CScript() << OP_3, c = CScript() << OP_4;
+    const CAmount reward = 50 * COIN;
+    const auto sum = [](const std::vector<CTxOut>& outs) {
+        CAmount n = 0;
+        for (const auto& o : outs) n += o.nValue;
+        return n;
+    };
+
+    // One miner: 49.5 WTX and a 0.5 WTX fee.
+    auto outs = SplitBlockReward(reward, {{a, 0.3}}, fee, 1.0);
+    BOOST_REQUIRE_EQUAL(outs.size(), 2U);
+    BOOST_CHECK(outs[0] == CTxOut(4950000000, a));
+    BOOST_CHECK(outs[1] == CTxOut(50000000, fee));
+
+    // The rest is split by share, and rounding never creates or loses a coin.
+    outs = SplitBlockReward(reward, {{a, 2.0}, {b, 1.0}}, fee, 1.0);
+    BOOST_REQUIRE_EQUAL(outs.size(), 3U);
+    BOOST_CHECK(outs[0] == CTxOut(3300000000, a));
+    BOOST_CHECK(outs[1] == CTxOut(1650000000, b));
+    BOOST_CHECK(outs[2] == CTxOut(50000000, fee));
+    for (const CAmount r : {CAmount{1}, CAmount{99}, CAmount{101}, reward + 12345, CAmount{21000000} * COIN}) {
+        for (const double pct : {0.0, 0.1, 1.0, 33.3, 100.0}) {
+            outs = SplitBlockReward(r, {{a, 1.0 / 3}, {b, 1e-12}, {c, 0.7}}, fee, pct);
+            BOOST_CHECK_EQUAL(sum(outs), r);
+            for (const auto& o : outs) BOOST_CHECK(o.nValue > 0);
+        }
+    }
+
+    // No fee: the miner gets everything. No miners or no work: nothing to split.
+    outs = SplitBlockReward(reward, {{a, 1.0}}, fee, 0.0);
+    BOOST_REQUIRE_EQUAL(outs.size(), 1U);
+    BOOST_CHECK(outs[0] == CTxOut(reward, a));
+    BOOST_CHECK(SplitBlockReward(reward, {}, fee, 1.0).empty());
+    BOOST_CHECK(SplitBlockReward(reward, {{a, 0.0}}, fee, 1.0).empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

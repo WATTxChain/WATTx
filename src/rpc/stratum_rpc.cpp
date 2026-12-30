@@ -217,6 +217,8 @@ static RPCHelpMan startmultimergedstratum()
             {"excess_redirect_address", RPCArg::Type::STR, RPCArg::Default{""}, "WATTx address that receives the confiscated >cap excess reward (anti-domination). Empty = use wattx_wallet (the pool's own wallet)."},
             {"wallet_nethash_cap_percent", RPCArg::Type::NUM, RPCArg::Default{50}, "Per-wallet per-chain nethash cap %% (contribution above this is diverted to the pool, not other miners)"},
             {"ip_nethash_cap_percent", RPCArg::Type::NUM, RPCArg::Default{50}, "Per-source-IP aggregate per-chain nethash cap %% (anti-sybil; 0 disables). Raise it if legitimate independent miners share one public IP (NAT/farm/VPN)."},
+            {"pool_fee_percent", RPCArg::Type::NUM, RPCArg::Default{0}, "Pool fee in percent, taken from the WATTx reward of every block the pool wins before the miners' split"},
+            {"pool_fee_address", RPCArg::Type::STR, RPCArg::Default{""}, "WATTx address that receives the pool fee. Empty = use wattx_wallet."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
@@ -254,6 +256,15 @@ static RPCHelpMan startmultimergedstratum()
             }
             if (request.params.size() > 8 && !request.params[8].isNull()) {
                 config.ip_nethash_cap_percent = request.params[8].get_real();
+            }
+            if (request.params.size() > 9 && !request.params[9].isNull()) {
+                config.pool_fee_percent = request.params[9].get_real();
+                if (!(config.pool_fee_percent >= 0.0 && config.pool_fee_percent <= 100.0)) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "pool_fee_percent must be between 0 and 100");
+                }
+            }
+            if (request.params.size() > 10 && !request.params[10].isNull()) {
+                config.pool_fee_address = request.params[10].get_str();
             }
 
             static const std::unordered_map<std::string, merged_stratum::ParentChainAlgo> algoMap{
