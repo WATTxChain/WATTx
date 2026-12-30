@@ -4,6 +4,7 @@
 
 #include <stratum/parent_chain_base.h>
 #include <stratum/goose_payouts.h>
+#include <stratum/parent_chain_cheetah.h>
 #include <auxpow/auxpow.h>
 #include <auxpow/ethash_seal.h>
 #include <chainparams.h>
@@ -1647,6 +1648,34 @@ BOOST_AUTO_TEST_CASE(coinbase_only_block_drops_template_fees)
     BOOST_CHECK(Base::LowerAmount(tx, 1, 1));
     BOOST_CHECK((tx == std::vector<uint8_t>{0xAA, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0xBB}));
     BOOST_CHECK(!Base::LowerAmount(tx, 3, 1)); // runs past the end
+}
+
+// Cheetahcoin's nBits follows nTime: keep the easiest pair seen, but only for the same block.
+BOOST_AUTO_TEST_CASE(cheetah_keeps_easiest_template)
+{
+    using H = merged_stratum::CheetahChainHandler;
+    const auto make = [](uint32_t time, uint32_t bits, uint64_t height, uint8_t prev) {
+        merged_stratum::ParentCoinbaseData cd;
+        arith_uint256 target;
+        target.SetCompact(bits);
+        cd.parent_target = ArithToUint256(target);
+        cd.parent_time = time;
+        cd.parent_bits = bits;
+        cd.parent_height = height;
+        cd.parent_prevhash = uint256{prev};
+        cd.header_snapshot = true;
+        return cd;
+    };
+    const uint32_t spike{0x17370000}, normal{0x1b00ffff}, cheetah{0x1e01f3ff};
+    const auto kept = make(1000, normal, 5, 1);
+
+    BOOST_CHECK(H::KeepEarlier(kept, make(1010, spike, 5, 1)));      // got harder: keep
+    BOOST_CHECK(!H::KeepEarlier(kept, make(1250, cheetah, 5, 1)));   // got easier: take it
+    BOOST_CHECK(!H::KeepEarlier(kept, make(1010, normal, 5, 1)));    // equal: newer time
+    BOOST_CHECK(!H::KeepEarlier(kept, make(1010, spike, 6, 2)));     // next block
+    BOOST_CHECK(!H::KeepEarlier(kept, make(1010, spike, 5, 2)));     // tip replaced
+    BOOST_CHECK(!H::KeepEarlier(kept, make(1000 + 3600, spike, 5, 1))); // too old for WATTx
+    BOOST_CHECK(!H::KeepEarlier({}, make(1010, spike, 5, 1)));       // nothing kept yet
 }
 
 BOOST_AUTO_TEST_SUITE_END()

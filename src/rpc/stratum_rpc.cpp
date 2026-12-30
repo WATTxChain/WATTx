@@ -196,7 +196,7 @@ static RPCHelpMan startmultimergedstratum()
                     {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "Parent chain",
                         {
                             {"name",     RPCArg::Type::STR, RPCArg::Optional::NO,  "Chain name (e.g. 'bitcoin', 'monero')"},
-                            {"algo",     RPCArg::Type::STR, RPCArg::Optional::NO,  "Algorithm: sha256d|scrypt|ethash|randomx|equihash|x11|kheavyhash|gooserx|x25x"},
+                            {"algo",     RPCArg::Type::STR, RPCArg::Optional::NO,  "Algorithm: sha256d|scrypt|ethash|randomx|equihash|x11|kheavyhash|gooserx|x25x|cheetah"},
                             {"host",     RPCArg::Type::STR, RPCArg::Default{"127.0.0.1"}, "Daemon host"},
                             {"port",     RPCArg::Type::NUM, RPCArg::Optional::NO,  "Daemon RPC port"},
                             {"user",     RPCArg::Type::STR, RPCArg::Default{""},   "RPC username"},
@@ -266,6 +266,7 @@ static RPCHelpMan startmultimergedstratum()
                 {"kheavyhash", merged_stratum::ParentChainAlgo::KHEAVYHASH},
                 {"gooserx",    merged_stratum::ParentChainAlgo::GOOSERX},
                 {"x25x",       merged_stratum::ParentChainAlgo::X25X},
+                {"cheetah",    merged_stratum::ParentChainAlgo::CHEETAH},
             };
 
             const UniValue& chains = request.params[2].get_array();

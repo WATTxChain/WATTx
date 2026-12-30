@@ -445,6 +445,9 @@ private:
     uint64_t EffectiveShareDifficulty(const std::string& chain_name) const;
     uint256 EffectiveShareTarget(const std::string& chain_name);
     double EffectiveShareDiffNumber(const std::string& chain_name) const;
+    // Chain whose nethash a share is scored against, and how much work it stands for
+    std::string ScoringChain(const std::string& chain_name) const;
+    double ScoredShareDifficulty(const std::string& chain_name) const;
     // Share target advertised in XMRig-protocol job pushes for the job's algo
     // (falls back to the parent block target if the algo has no primary chain).
     uint256 XmrigJobTarget(const MultiAlgoJob& job);
@@ -507,6 +510,7 @@ private:
     std::unordered_map<std::string, MultiAlgoJob> m_jobs;  // job_id -> job
     // GooseCoin nonces already submitted, by job id (under m_jobs_mutex)
     std::unordered_map<std::string, std::set<uint64_t>> m_goose_seen;
+    std::unordered_map<std::string, std::set<uint256>> m_cheetah_seen;  // job id -> share hashes
     // Jobs whose WATTx block was accepted. A job holds one fixed WATTx block, so further
     // shares on it would only submit (and count) that block again. Under m_jobs_mutex.
     std::set<std::string> m_wtx_landed;

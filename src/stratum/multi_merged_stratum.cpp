@@ -5,6 +5,7 @@
 #include <stratum/multi_merged_stratum.h>
 #include <stratum/parent_chain_base.h>  // BuildAuxMergedCoinbase / BuildBitcoinHeader
 #include <stratum/parent_chain_equihash.h>  // Equihash share verify + coinbase bytes
+#include <stratum/parent_chain_cheetah.h>   // template choice + network hashrate
 #include <arith_uint256.h>
 #include <auxpow/auxpow.h>
 #include <ethash/keccak.h>       // DAG-free ethash share verify (matches CAuxPow::Check)
@@ -352,6 +353,7 @@ uint8_t AlgoToX25XId(ParentChainAlgo algo)
         case ParentChainAlgo::KHEAVYHASH: return 0x07;
         case ParentChainAlgo::GOOSERX:    return 0x03;  // RandomX, the same WATTx difficulty as Monero
         case ParentChainAlgo::X25X:       return 0x06;
+        case ParentChainAlgo::CHEETAH:    return 0x00;  // SHA256d, the same WATTx difficulty as Bitcoin
     }
     return 0x00;
 }
@@ -388,6 +390,7 @@ MultiMergedStratumServer::Dashboard MultiMergedStratumServer::GetDashboard() con
         {ParentChainAlgo::KHEAVYHASH, "kheavyhash"},
         {ParentChainAlgo::GOOSERX,    "gooserx"},
         {ParentChainAlgo::X25X,       "x25x"},
+        {ParentChainAlgo::CHEETAH,    "cheetah"},
     };
 
     for (const auto& [algo, port] : m_algo_ports) {
@@ -629,6 +632,8 @@ void MultiMergedStratumServer::ParentPollerThread(const std::string& chain_name)
     auto& handler = handler_it->second;
     uint64_t last_height = 0;
     uint256 last_wtx_tip;
+    uint256 last_prevhash;
+    uint32_t last_bits = 0;
 
     while (m_running.load()) {
         std::string hashing_blob, full_template, seed_hash;
@@ -642,12 +647,19 @@ void MultiMergedStratumServer::ParentPollerThread(const std::string& chain_name)
                           chain_name, height);
                 last_height = height;
                 NotifyNewParentBlock(chain_name);
+            } else if (handler->GetAlgo() == ParentChainAlgo::CHEETAH &&
+                       (coinbase_data.parent_bits != last_bits || coinbase_data.parent_prevhash != last_prevhash)) {
+                // Same height, but an easier nTime/nBits pair came up (or the tip was replaced).
+                NotifyNewParentBlock(chain_name);
             }
+            last_bits = coinbase_data.parent_bits;
+            last_prevhash = coinbase_data.parent_prevhash;
 
             // GooseCoin blocks are 30 s apart: without this, miners would work on a dead
             // WATTx block until the next one. RandomX loses nothing by changing jobs.
             // Only while goosenode answers, so a tip change during an outage is not missed.
-            if (handler->GetAlgo() == ParentChainAlgo::GOOSERX && m_wattx_mining) {
+            if ((handler->GetAlgo() == ParentChainAlgo::GOOSERX ||
+                 handler->GetAlgo() == ParentChainAlgo::CHEETAH) && m_wattx_mining) {
                 const auto tip = m_wattx_mining->getTip();
                 if (tip && tip->hash != last_wtx_tip) {
                     if (!last_wtx_tip.IsNull()) NotifyNewParentBlock(chain_name);
@@ -1547,7 +1559,8 @@ void MultiMergedStratumServer::HandleSubmit(int client_id, const std::string& id
                      job.algo == ParentChainAlgo::SHA256D ||
                      job.algo == ParentChainAlgo::SCRYPT  ||
                      job.algo == ParentChainAlgo::X11 ||
-                     job.algo == ParentChainAlgo::X25X)) {
+                     job.algo == ParentChainAlgo::X25X ||
+                     job.algo == ParentChainAlgo::CHEETAH)) {
         auto primary_it = m_algo_primary_chain.find(job.algo);
         auto handler_it = primary_it != m_algo_primary_chain.end()
             ? m_parent_handlers.find(primary_it->second) : m_parent_handlers.end();
@@ -1744,6 +1757,31 @@ double MultiMergedStratumServer::EffectiveShareDiffNumber(const std::string& cha
         st.SetCompact(nbits);
         d1.SetCompact(0x1d00ffff);
         if (st != 0) return d1.getdouble() / st.getdouble();
+    }
+    return static_cast<double>(EffectiveShareDifficulty(chain_name));
+}
+
+// Cheetahcoin hashes are SHA256d hashes, worth exactly as much to WATTx as those on the
+// main SHA256d port, so they are scored there. Scored on its own, a network whose
+// difficulty drops to 0.002 would credit one CPU with most of its hashrate, and with it
+// most of the WATTx reward. Also keeps the per-miner cap and the luck bonus from being
+// doubled by splitting one rig over both ports.
+std::string MultiMergedStratumServer::ScoringChain(const std::string& chain_name) const {
+    auto it = m_parent_handlers.find(chain_name);
+    if (it != m_parent_handlers.end() && it->second->GetAlgo() == ParentChainAlgo::CHEETAH) {
+        auto main = m_algo_primary_chain.find(ParentChainAlgo::SHA256D);
+        if (main != m_algo_primary_chain.end()) return main->second;
+    }
+    return chain_name;
+}
+
+// Two ports sharing one score must measure shares alike: by the target really in force,
+// which share_nbits may put far below the whole-number share_difficulty.
+double MultiMergedStratumServer::ScoredShareDifficulty(const std::string& chain_name) const {
+    auto it = m_parent_handlers.find(chain_name);
+    if (it != m_parent_handlers.end() && m_algo_primary_chain.count(ParentChainAlgo::CHEETAH) &&
+        (it->second->GetAlgo() == ParentChainAlgo::CHEETAH || it->second->GetAlgo() == ParentChainAlgo::SHA256D)) {
+        return EffectiveShareDiffNumber(chain_name);
     }
     return static_cast<double>(EffectiveShareDifficulty(chain_name));
 }
@@ -1946,6 +1984,7 @@ void MultiMergedStratumServer::CreateJob(ParentChainAlgo algo) {
         for (auto it = m_jobs.begin(); it != m_jobs.end();) {
             if (now - it->second.created_at > m_config.job_timeout_seconds * 10) {
                 m_goose_seen.erase(it->first);
+                m_cheetah_seen.erase(it->first);
                 m_wtx_landed.erase(it->first);
                 it = m_jobs.erase(it);
             } else {
@@ -2145,6 +2184,15 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
         return false;
     }
 
+    // Cheetahcoin: one share counts once. The hash covers job, coinbase, time and nonce.
+    if (job.algo == ParentChainAlgo::CHEETAH) {
+        std::lock_guard<std::mutex> lock(m_jobs_mutex);
+        if (!m_cheetah_seen[job_id].insert(submitted_hash).second) {
+            LogPrintf("MultiMergedStratum: Client %d sent a duplicate cheetahcoin share\n", client_id);
+            return false;
+        }
+    }
+
     // ========================================================================
     // 50% CAP RULE CHECK
     // ========================================================================
@@ -2152,7 +2200,7 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
     // If so, the share is valid for parent chain but doesn't count toward WATTx scoring
     bool miner_capped = false;
     if (!wtx_address.empty()) {
-        miner_capped = IsMinerCappedOnChain(wtx_address, chain_name);
+        miner_capped = IsMinerCappedOnChain(wtx_address, ScoringChain(chain_name));
         if (miner_capped) {
             LogPrintf("MultiMergedStratum: Miner %s share on %s exceeds 50%% cap - valid but not scored\n",
                       wtx_address.substr(0, 12) + "...", chain_name);
@@ -2237,7 +2285,8 @@ bool MultiMergedStratumServer::ValidateShare(int client_id, const std::string& j
             // routes the confiscated excess to the pool. (miner_capped is still
             // computed above for the log line only.)
             if (!wtx_address.empty()) {
-                RecordMinerShare(wtx_address, chain_name, EffectiveShareDifficulty(chain_name),
+                RecordMinerShare(wtx_address, ScoringChain(chain_name),
+                                 std::max<uint64_t>(1, static_cast<uint64_t>(ScoredShareDifficulty(chain_name))),
                                  it->second->ip_address);
             }
             if (meets_wtx) {
@@ -2667,6 +2716,8 @@ void MultiMergedStratumServer::UpdateCoinHashrates() {
             if (stats.algo == ParentChainAlgo::GOOSERX) {
                 // 30-second blocks; dividing first keeps the product in 64 bits
                 stats.network_hashrate = std::max<uint64_t>(1, difficulty / 30) * 0x100000000ULL;
+            } else if (stats.algo == ParentChainAlgo::CHEETAH) {
+                stats.network_hashrate = static_cast<CheetahChainHandler*>(handler.get())->NetworkHashrate();
             }
         }
 
@@ -2705,7 +2756,7 @@ void MultiMergedStratumServer::UpdateMinerHashrates() {
         if (!client || client->wtx_address.empty()) continue;
 
         for (const auto& [coin_name, win] : client->share_windows) {
-            auto stats_it = m_coin_stats.find(coin_name);
+            auto stats_it = m_coin_stats.find(ScoringChain(coin_name));
             if (stats_it == m_coin_stats.end()) continue;
 
             uint64_t shares = 0;
@@ -2715,7 +2766,7 @@ void MultiMergedStratumServer::UpdateMinerHashrates() {
             if (shares == 0) continue;
 
             // Estimate miner's hashrate: (shares * share_diff * 2^32) / time
-            uint64_t miner_hashrate = (shares * EffectiveShareDifficulty(coin_name) * 0x100000000ULL) / time_window;
+            uint64_t miner_hashrate = static_cast<uint64_t>(shares * ScoredShareDifficulty(coin_name) * 4294967296.0 / time_window);
             stats_it->second.miner_hashrates[client->wtx_address] += miner_hashrate;
             stats_it->second.ip_wallet_hashrates[client->ip_address][client->wtx_address] += miner_hashrate;
         }

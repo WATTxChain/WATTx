@@ -12,6 +12,7 @@
 #include <stratum/parent_chain_kaspa.h>
 #include <stratum/parent_chain_goose.h>
 #include <stratum/parent_chain_x25x.h>
+#include <stratum/parent_chain_cheetah.h>
 
 namespace merged_stratum {
 
@@ -59,6 +60,9 @@ std::unique_ptr<IParentChainHandler> ParentChainFactory::Create(const ParentChai
         case ParentChainAlgo::X25X:
             return std::make_unique<X25XChainHandler>(config);
 
+        case ParentChainAlgo::CHEETAH:
+            return std::make_unique<CheetahChainHandler>(config);
+
         default:
             return nullptr;
     }
@@ -75,6 +79,7 @@ std::vector<ParentChainAlgo> ParentChainFactory::GetSupportedAlgos() {
         ParentChainAlgo::KHEAVYHASH,
         ParentChainAlgo::GOOSERX,
         ParentChainAlgo::X25X,
+        ParentChainAlgo::CHEETAH,
     };
 }
 
@@ -89,6 +94,7 @@ std::string ParentChainFactory::AlgoToString(ParentChainAlgo algo) {
         case ParentChainAlgo::KHEAVYHASH: return "kheavyhash";
         case ParentChainAlgo::GOOSERX:    return "gooserx";
         case ParentChainAlgo::X25X:       return "x25x";
+        case ParentChainAlgo::CHEETAH:    return "cheetah";
         default:                          return "unknown";
     }
 }
@@ -114,6 +120,8 @@ ParentChainAlgo ParentChainFactory::StringToAlgo(const std::string& name) {
         return ParentChainAlgo::GOOSERX;
     } else if (name == "x25x" || name == "helpthehomeless" || name == "hth") {
         return ParentChainAlgo::X25X;
+    } else if (name == "cheetah" || name == "cheetahcoin" || name == "chta") {
+        return ParentChainAlgo::CHEETAH;
     }
     return ParentChainAlgo::SHA256D;  // Default
 }

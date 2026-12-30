@@ -29,6 +29,7 @@ enum class ParentChainAlgo {
     KHEAVYHASH,  // Kaspa
     GOOSERX,     // GooseCoin (RandomX, own header and key). New ones go last: ports follow this order.
     X25X,        // HelpTheHomeless
+    CHEETAH,     // Cheetahcoin (SHA256d, but difficulty depends on nTime)
 };
 
 /**
