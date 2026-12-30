@@ -551,9 +551,10 @@ void MultiMergedStratumServer::AcceptThread(ParentChainAlgo algo) {
             client->connect_time = GetTime();
             client->last_activity = GetTime();
             m_clients[client_id] = std::move(client);
+            // Every port has its own accept thread and they share this list, so it
+            // must grow under the lock.
+            m_client_threads.emplace_back(&MultiMergedStratumServer::ClientThread, this, client_id);
         }
-
-        m_client_threads.emplace_back(&MultiMergedStratumServer::ClientThread, this, client_id);
 
         LogPrintf("MultiMergedStratum: Client %d connected (%s)\n",
                   client_id, ParentChainFactory::AlgoToString(algo));
