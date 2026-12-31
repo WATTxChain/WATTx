@@ -1676,6 +1676,18 @@ BOOST_AUTO_TEST_CASE(cheetah_keeps_easiest_template)
     BOOST_CHECK(!H::KeepEarlier(kept, make(1010, spike, 5, 2)));     // tip replaced
     BOOST_CHECK(!H::KeepEarlier(kept, make(1000 + 3600, spike, 5, 1))); // too old for WATTx
     BOOST_CHECK(!H::KeepEarlier({}, make(1010, spike, 5, 1)));       // nothing kept yet
+
+    // The minimum difficulty job opens 30 s before its own time, 241 s after the parent block.
+    BOOST_CHECK_EQUAL(H::SecondsToEasy(1000, 1210), 1);
+    BOOST_CHECK_EQUAL(H::SecondsToEasy(1000, 1211), 0);
+    const auto easy = H::MakeEasy(make(1211, normal, 5, 1), 1000, H::MAINNET_EASY_BITS);
+    BOOST_CHECK_EQUAL(easy.parent_time, 1241U);
+    BOOST_CHECK_EQUAL(easy.parent_bits, cheetah);
+    BOOST_CHECK(easy.parent_target == make(0, cheetah, 5, 1).parent_target);
+    BOOST_CHECK(easy.parent_prevhash == kept.parent_prevhash && easy.parent_height == 5);
+    BOOST_CHECK(!H::KeepEarlier(kept, easy));                          // replaces a normal job
+    BOOST_CHECK(H::KeepEarlier(easy, make(1212, normal, 5, 1)));       // and outlives later ones
+    BOOST_CHECK(!H::KeepEarlier(easy, make(1212, normal, 6, 2)));      // until the next block
 }
 
 BOOST_AUTO_TEST_SUITE_END()

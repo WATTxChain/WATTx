@@ -672,7 +672,11 @@ void MultiMergedStratumServer::ParentPollerThread(const std::string& chain_name)
         // blocks every few seconds, and the poller only creates a merged job
         // when the parent height changes — a 5s interval silently skipped any
         // height mined between polls, so those solutions had no job to land on.
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        std::chrono::milliseconds delay{1000};
+        if (handler->GetAlgo() == ParentChainAlgo::CHEETAH) {
+            delay = static_cast<CheetahChainHandler*>(handler.get())->PollDelay();
+        }
+        std::this_thread::sleep_for(delay);
     }
 }
 
