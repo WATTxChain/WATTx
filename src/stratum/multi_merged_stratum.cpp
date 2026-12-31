@@ -1097,6 +1097,12 @@ void MultiMergedStratumServer::HandleBtcSubmit(int client_id, const std::string&
         SendError(client_id, id, 23, "ntime out of range");
         return;
     }
+    // Cheetahcoin's difficulty depends on the block's own time, so the time in the
+    // job is part of the proof: its nodes refuse a block that moved it.
+    if (job.algo == ParentChainAlgo::CHEETAH && ntime != job_time) {
+        SendError(client_id, id, 23, "ntime must stay as sent for this coin");
+        return;
+    }
 
     // Rebuild the miner's coinbase and header, hash server-side. Same dual path
     // as BuildBtcNotifyParams: real pool-paying coinbase when built, else synthetic.
