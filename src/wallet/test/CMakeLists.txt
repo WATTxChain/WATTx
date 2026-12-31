@@ -16,6 +16,7 @@ target_sources(test_wattx
     ismine_tests.cpp
     psbt_wallet_tests.cpp
     scriptpubkeyman_tests.cpp
+    stealth_scan_tests.cpp
     spend_tests.cpp
     wallet_crypto_tests.cpp
     wallet_tests.cpp

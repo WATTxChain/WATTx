@@ -206,7 +206,9 @@ std::vector<CStealthPayment> CStealthAddressManager::TryDetectPayments(
             if (privacy::ScanStealthOutput(stealthOut, addrData.scanPrivKey,
                                             addrData.address.spendPubKey, derivedKey)) {
                 // Verify the derived key matches the output
-                if (derivedKey.GetPubKey() == outputPubKey) {
+                // ScanStealthOutput never fills the key in, and asking an empty key for its
+                // public key aborts the node. Anyone who knew the address could trigger it.
+                if (derivedKey.IsValid() && derivedKey.GetPubKey() == outputPubKey) {
                     CStealthPayment payment;
                     payment.txid = txid;
                     payment.nOutput = i;

@@ -9,7 +9,7 @@
 # match the tag they hang off leaves people building the wrong source.
 set -e
 cd "$(dirname "$0")/.."
-VER=${VER:-0.1.9}
+VER=${VER:-0.1.10}
 PE=$(ls "$HOME/.local/bin/patchelf" 2>/dev/null || command -v patchelf)
 
 echo "== linux =="
